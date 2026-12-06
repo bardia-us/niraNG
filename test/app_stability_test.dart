@@ -278,10 +278,8 @@ Future<void> _openSettingsSection(WidgetTester tester, String title) async {
 
 Future<void> _tapVisibleSetting(WidgetTester tester, Finder finder) async {
   await tester.scrollUntilVisible(finder, 220, scrollable: _settingsScrollable);
-  if (tester.getCenter(finder).dy > 470) {
-    await tester.drag(_settingsScrollable, const Offset(0, -140));
-    await tester.pumpAndSettle();
-  }
+  await Scrollable.ensureVisible(tester.element(finder), alignment: 0.5);
+  await tester.pumpAndSettle();
   await tester.tap(finder);
   await tester.pumpAndSettle();
 }
@@ -1079,8 +1077,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byIcon(Icons.settings_outlined));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('VPN MTU'));
-      await tester.pumpAndSettle();
+      await _tapVisibleSetting(tester, find.text('VPN MTU'));
 
       await tester.enterText(find.byType(TextFormField), '100');
       await tester.tap(find.text('Save'));
@@ -1093,16 +1090,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(controller.state.asData!.value.settings.vpnMtu, 1500);
 
-      await tester.tap(find.text('VPN MTU'));
-      await tester.pumpAndSettle();
+      await _tapVisibleSetting(tester, find.text('VPN MTU'));
       await tester.enterText(find.byType(TextFormField), '1400');
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       expect(controller.state.asData!.value.settings.vpnMtu, 1400);
       expect(find.textContaining('1400'), findsOneWidget);
 
-      await tester.tap(find.text('VPN MTU'));
-      await tester.pumpAndSettle();
+      await _tapVisibleSetting(tester, find.text('VPN MTU'));
       expect(
         tester
             .widget<TextFormField>(find.byType(TextFormField))
@@ -1149,13 +1144,7 @@ void main() {
     expect(controller.state.asData!.value.settings.routingMode, 'bypassIran');
 
     await _openSettingsSection(tester, 'DNS');
-    await tester.scrollUntilVisible(
-      find.text('Domain strategy'),
-      220,
-      scrollable: _settingsScrollable,
-    );
-    await tester.tap(find.text('Domain strategy'));
-    await tester.pumpAndSettle();
+    await _tapVisibleSetting(tester, find.text('Domain strategy'));
     await tester.tap(find.text('IPOnDemand').last);
     await tester.tap(find.text('Apply'));
     await tester.pumpAndSettle();

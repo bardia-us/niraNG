@@ -47,10 +47,19 @@ Future<void> _open(
     ),
   );
   await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(find.text('Theme & Appearance'), 350);
-  await tester.tap(find.text('Theme & Appearance'));
+  final appearance = find.text('Theme & Appearance');
+  final settings = find.descendant(
+    of: find.byType(SettingsScreen),
+    matching: find.byType(Scrollable),
+  );
+  await tester.scrollUntilVisible(appearance, 350, scrollable: settings);
+  if (appearance.hitTestable().evaluate().isEmpty) {
+    await tester.drag(settings, const Offset(0, -150));
+    await tester.pumpAndSettle();
+  }
+  await tester.tap(appearance);
   await tester.pumpAndSettle();
-  await tester.scrollUntilVisible(find.text('Performance Mode'), 250);
+  await tester.scrollUntilVisible(_switch, 250, scrollable: settings);
   await tester.pumpAndSettle();
 }
 
