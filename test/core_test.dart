@@ -21,6 +21,14 @@ import 'package:nirang/features/vpn/app_controller.dart';
 import 'package:nirang/features/vpn/app_shell.dart';
 
 void main() {
+  test('kill switch is opt-in and survives unrelated settings updates', () {
+    final defaults = NativeSettings.fromMap(const {});
+    expect(defaults.killSwitch, isFalse);
+    final enabled = defaults.withUpdates({'killSwitch': true});
+    expect(enabled.withUpdates({'language': 'fa'}).killSwitch, isTrue);
+    expect(NativeSettings.fromMap({'killSwitch': true}).killSwitch, isTrue);
+    expect(enabled.withUpdates({'killSwitch': false}).killSwitch, isFalse);
+  });
   testWidgets(
     'release notes render Markdown structure instead of raw markers',
     (tester) async {

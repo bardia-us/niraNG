@@ -49,24 +49,36 @@ object DeviceRegistrationManager {
 
     fun hasConsent(context: Context): Boolean = runCatching {
         val prefs = preferences(context)
-        prefs.getBoolean(CONSENT_ACCEPTED, false) && prefs.getInt(CONSENT_VERSION_KEY, 0) == CONSENT_VERSION
+        prefs.getBoolean(CONSENT_ACCEPTED, false) &&
+            prefs.getInt(CONSENT_VERSION_KEY, 0) == CONSENT_VERSION &&
+            matchesEnrollment(prefs.getString(ENROLLED_DEVICE_KEY, null), deviceKey(context))
     }.getOrDefault(false)
 
-    fun accept(context: Context): Boolean {
+    fun accept(context: Context): Boolean = synchronized(accessLock) {
         val prefs = preferences(context)
         val now = timestamp()
-        val installationId = validInstallationId(prefs.getString(INSTALLATION_ID, null)) ?: UUID.randomUUID().toString()
-        val firstSeen = prefs.getString(FIRST_SEEN, null)?.takeIf(::isStoredTimestamp) ?: now
-        val saved = prefs.edit()
+        val key = deviceKey(context)
+        val sameEnrollment = matchesEnrollment(prefs.getString(ENROLLED_DEVICE_KEY, null), key)
+        val previousId = if (sameEnrollment) validInstallationId(prefs.getString(INSTALLATION_ID, null)) else null
+        val firstSeen = if (previousId != null) prefs.getString(FIRST_SEEN, null)?.takeIf(::isStoredTimestamp) else null
+        val editor = prefs.edit()
+        if (!sameEnrollment) {
+            SecureTokenStore.clear(context)
+            editor.remove(REMOTE_STATE).remove(MINIMUM_VERSION).remove(MINIMUM_BUILD)
+        }
+        editor
             .putBoolean(CONSENT_ACCEPTED, true)
             .putInt(CONSENT_VERSION_KEY, CONSENT_VERSION)
-            .putString(INSTALLATION_ID, installationId)
-            .putString(FIRST_SEEN, firstSeen)
+            .putString(ENROLLED_DEVICE_KEY, key)
+            .putString(INSTALLATION_ID, previousId ?: UUID.randomUUID().toString())
+            .putString(FIRST_SEEN, firstSeen ?: now)
             .putString(LAST_SEEN, now)
             .commit()
-        if (!saved) return false
-        return true
     }
+
+    // Older installs didn't save the binding; attach it when their API identity is verified.
+    internal fun matchesEnrollment(storedKey: String?, currentKey: String?): Boolean =
+        currentKey != null && (storedKey == null || storedKey == currentKey)
 
     fun scheduleSync(context: Context) {
         if (!hasConsent(context) || !syncing.compareAndSet(false, true)) return
@@ -255,6 +267,7 @@ object DeviceRegistrationManager {
             handleDeniedResponse(context, response)
         }
         val editor = preferences(context).edit().putString(REMOTE_STATE, STATE_ALLOWED).putString(LAST_SEEN, timestamp())
+            .putString(ENROLLED_DEVICE_KEY, request.getString("device_key"))
             .putString(MINIMUM_VERSION, json.optString("minimum_version"))
             .putInt(MINIMUM_BUILD, json.optInt("minimum_build", 0))
         if (register) {
@@ -357,8 +370,8 @@ object DeviceRegistrationManager {
     }
 
     internal fun classifyAccessState(status: Int, json: JSONObject?): RemoteAccessState = when {
-        json?.optBoolean("blocked") == true || status == 403 -> RemoteAccessState.BLOCKED
-        json?.optBoolean("update_required") == true || status == 426 -> RemoteAccessState.OUTDATED
+        status == 403 && json?.opt("blocked") == true -> RemoteAccessState.BLOCKED
+        status == 426 && json?.opt("update_required") == true -> RemoteAccessState.OUTDATED
         else -> RemoteAccessState.UNKNOWN
     }
 
@@ -393,6 +406,7 @@ object DeviceRegistrationManager {
     private data class ApiResponse(val status: Int, val bytes: ByteArray, val json: JSONObject?, val usageHeader: String?)
     private const val CONSENT_ACCEPTED = "deviceRegistrationConsentAccepted"
     private const val CONSENT_VERSION_KEY = "deviceRegistrationConsentVersion"
+    private const val ENROLLED_DEVICE_KEY = "deviceRegistrationEnrolledKey"
     private const val INSTALLATION_ID = "id"
     private const val FIRST_SEEN = "deviceRegistrationFirstSeen"
     private const val LAST_SEEN = "deviceRegistrationLastSeen"

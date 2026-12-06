@@ -16,7 +16,9 @@ internal class LocalAetherProfileStore(
         require(root.optInt("version") == 1) { "Unsupported local Aether profile storage" }
         val profiles = root.getJSONArray("profiles")
         require(profiles.length() <= 100) { "Too many local Aether profiles" }
-        val result = (0 until profiles.length()).map { CustomProfileCodec.fromPrivateJson(profiles.getJSONObject(it)) }
+        val result = (0 until profiles.length()).map {
+            AetherProfiles.upgradeUneditedPreset(CustomProfileCodec.fromPrivateJson(profiles.getJSONObject(it)))
+        }
         require(result.all { it.kind == "aether" } && result.map { it.id }.toSet().size == result.size) { "Invalid local Aether profiles" }
         return if (result.none { it.id == "builtin_wireguard_irancell" } && result.size < 100) result + AetherProfiles.irancellPreset() else result
     }

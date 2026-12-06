@@ -16,6 +16,7 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
     }
 
     val connectionMode: String get() = safeString("connectionMode", "vpn").takeIf(ALLOWED_CONNECTION_MODES::contains) ?: "vpn"
+    val killSwitch: Boolean get() = safeBoolean("killSwitch", false)
     val routingMode: String get() = when (safeString("routingMode", FRESH_INSTALL_DEFAULTS.routingMode)) {
         "bypassIran" -> "bypassIran"
         "custom" -> "custom"
@@ -30,6 +31,9 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
         safeString("remoteDns", DEFAULT_REMOTE_DNS).takeIf(::validDnsResolvers) ?: DEFAULT_REMOTE_DNS,
     )
     val directDnsEnabled: Boolean get() = safeBoolean("directDnsEnabled", FRESH_INSTALL_DEFAULTS.directDnsEnabled)
+    val dnsParallelQuery: Boolean get() = safeBoolean("dnsParallelQuery", false)
+    val dnsServeStale: Boolean get() = safeBoolean("dnsServeStale", false)
+    val dnsValidateRegion: Boolean get() = safeBoolean("dnsValidateRegion", false)
     val directDns: String get() = safeString("directDns", FRESH_INSTALL_DEFAULTS.directDns).takeIf { it.isEmpty() || validDnsResolvers(it) } ?: FRESH_INSTALL_DEFAULTS.directDns
     val vpnDns: String get() = safeString("vpnDns", DEFAULT_VPN_DNS).takeIf(::validIpAddress) ?: DEFAULT_VPN_DNS
     val vpnInterfaceAddress: String get() = safeString("vpnInterfaceAddress", DEFAULT_VPN_ADDRESS).takeIf(::validVpnAddress) ?: DEFAULT_VPN_ADDRESS
@@ -74,6 +78,7 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
 
     fun toMap(): Map<String, Any?> = mapOf(
         "connectionMode" to connectionMode,
+        "killSwitch" to killSwitch,
         "routingMode" to routingMode,
         "localBypassMode" to localBypassMode,
         "customDomains" to customDomains,
@@ -82,6 +87,9 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
         "enableFakeDns" to enableFakeDns,
         "remoteDns" to remoteDns,
         "directDnsEnabled" to directDnsEnabled,
+        "dnsParallelQuery" to dnsParallelQuery,
+        "dnsServeStale" to dnsServeStale,
+        "dnsValidateRegion" to dnsValidateRegion,
         "directDns" to directDns,
         "vpnDns" to vpnDns,
         "vpnInterfaceAddress" to vpnInterfaceAddress,
@@ -451,6 +459,7 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
         private val ALLOWED_PER_APP_MODES = setOf("all", "selected", "exclude")
         private const val MAX_PER_APP_PACKAGES = 500
         private val BOOLEAN_KEYS = setOf(
+            "killSwitch",
             "enableLocalDns",
             "enableFakeDns",
             "sniffingEnabled",
@@ -463,6 +472,9 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
             "performanceMode",
             "performanceModePrompted",
             "directDnsEnabled",
+            "dnsParallelQuery",
+            "dnsServeStale",
+            "dnsValidateRegion",
             "autoConnect",
             "addHttpProxyToVpn",
             "observatoryEnabled",

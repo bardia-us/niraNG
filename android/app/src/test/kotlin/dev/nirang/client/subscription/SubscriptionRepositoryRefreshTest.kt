@@ -17,13 +17,13 @@ class SubscriptionRepositoryRefreshTest {
         val fixture = Fixture(temporary.newFolder())
         val repository = fixture.repository(localAether = true)
         val defaults = repository.snapshot().servers
-        assertEquals(2, defaults.size)
+        assertEquals(3, defaults.size)
         val local = defaults.first()
         val values = repository.aetherProfile(local.id)["values"] as Map<String, *>
         repository.saveAetherProfile(local.id, "My private preset", values)
         repository.delete(defaults.last().id)
         val refreshed = repository.refresh()
-        assertEquals(3, refreshed.servers.size)
+        assertEquals(4, refreshed.servers.size)
         assertEquals("My private preset", repository.server(local.id)!!.name)
         assertEquals(1, repository.deletedCount())
         val persisted = File(fixture.directory, "subscription-cache.json").readText()
@@ -31,7 +31,8 @@ class SubscriptionRepositoryRefreshTest {
         val restarted = fixture.repository(localAether = true)
         assertEquals("My private preset", restarted.server(local.id)!!.name)
         assertEquals(1, restarted.deletedCount())
-        assertEquals(2, restarted.visibleServerIds().size)
+        assertEquals(3, restarted.visibleServerIds().size)
+        assertFalse(defaults.last().id in restarted.visibleServerIds())
     }
 
     @Test

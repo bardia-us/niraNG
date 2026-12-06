@@ -76,7 +76,7 @@ object XrayConfigBuilder {
                 put("statsOutboundDownlink", true)
             })
         })
-        put("dns", buildDns(settings))
+        put("dns", buildDns(settings, iranCidrs))
         if (settings?.observatoryEnabled == true) {
             val sections = buildObservatorySections(
                 settings.leastPingInterval,
@@ -372,7 +372,8 @@ object XrayConfigBuilder {
             })
         }
         val profileFinalMask = server.parameters["fm"]?.trim()?.takeIf {
-            it.isNotEmpty() && server.security.equals("tls", true) && network != "hysteria"
+            it.isNotEmpty() && network != "hysteria" &&
+                (server.security.equals("tls", true) || server.security.equals("reality", true))
         }
         if (profileFinalMask != null) {
             val decoded = runCatching { JSONObject(profileFinalMask) }
@@ -426,7 +427,7 @@ object XrayConfigBuilder {
             ?.takeIf(String::isNotEmpty) ?: server.address
     }
 
-    private fun buildDns(settings: NativeSettings?): JSONObject = buildDnsSettings(
+    private fun buildDns(settings: NativeSettings?, iranCidrs: List<String>): JSONObject = buildDnsSettings(
         remoteDns = settings?.remoteDns ?: "localhost",
         directDnsEnabled = settings?.directDnsEnabled == true,
         directDns = settings?.directDns.orEmpty(),
@@ -435,6 +436,9 @@ object XrayConfigBuilder {
         fakeDns = settings?.enableLocalDns == true && settings.enableFakeDns,
         enableIpv6 = settings?.enableIpv6 == true,
         bypassLocal = settings?.localBypassMode != "proxy",
+        parallelQuery = settings?.dnsParallelQuery == true,
+        serveStale = settings?.dnsServeStale == true,
+        expectedIranIps = if (settings?.dnsValidateRegion == true) iranCidrs else emptyList(),
     )
 
     internal fun buildDnsSettings(
@@ -446,6 +450,9 @@ object XrayConfigBuilder {
         fakeDns: Boolean,
         enableIpv6: Boolean,
         bypassLocal: Boolean = true,
+        parallelQuery: Boolean = false,
+        serveStale: Boolean = false,
+        expectedIranIps: List<String> = emptyList(),
     ): JSONObject = JSONObject().apply {
         val servers = remoteDns
             .let(::splitRules)
@@ -464,6 +471,9 @@ object XrayConfigBuilder {
                     put("address", asDirectDnsAddress(DnsResolverAddress.normalize(resolver)))
                     put("domains", JSONArray(directDomains))
                     put("skipFallback", true)
+                    if (routingMode == "bypassIran" && expectedIranIps.isNotEmpty()) {
+                        put("expectedIPs", JSONArray(expectedIranIps))
+                    }
                 })
             }
         }
@@ -478,6 +488,12 @@ object XrayConfigBuilder {
         })
         put("servers", JSONArray(servers))
         put("tag", "remote-dns")
+        // FakeDNS must keep its normal priority without starting real lookups in parallel.
+        if (parallelQuery && !fakeDns) put("enableParallelQuery", true)
+        if (serveStale) {
+            put("serveStale", true)
+            put("serveExpiredTTL", 300)
+        }
         put("queryStrategy", if (enableIpv6) "UseIP" else "UseIPv4")
     }
 
@@ -521,7 +537,10 @@ object XrayConfigBuilder {
         require(routingMode in setOf("global", "bypassIran", "custom")) { "Unsupported routing mode" }
         require(localBypassMode in setOf("auto", "bypass", "proxy")) { "Unsupported local bypass mode" }
         require(domainStrategy in setOf("AsIs", "IPIfNonMatch", "IPOnDemand")) { "Unsupported domain strategy" }
-        put("domainStrategy", domainStrategy)
+        put(
+            "domainStrategy",
+            if (routingMode == "bypassIran" && domainStrategy == "AsIs") "IPIfNonMatch" else domainStrategy,
+        )
         put("rules", JSONArray().apply {
             // Internal DNS queries must not inherit website/LAN bypass rules.
             // Explicit +local resolvers still bypass routing by core design.

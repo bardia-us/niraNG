@@ -44,7 +44,8 @@ class NirangTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        when (NotificationControlPolicy.action(ConnectionStore.state())) {
+        val snapshot = ConnectionStore.current()
+        when (NotificationControlPolicy.action(snapshot.state, snapshot.trafficBlocked)) {
             NotificationControlAction.DISCONNECT -> {
                 NirangVpnService.stop(applicationContext)
             }
@@ -113,7 +114,7 @@ class NirangTileService : TileService() {
     private fun render(snapshot: ConnectionSnapshot) {
         val tile = qsTile ?: return
         val presentation = QuickSettingsTilePolicy.presentation(snapshot.state)
-        tile.state = when (presentation) {
+        tile.state = if (snapshot.trafficBlocked) Tile.STATE_ACTIVE else when (presentation) {
             QuickSettingsTilePresentation.CONNECTED -> Tile.STATE_ACTIVE
             QuickSettingsTilePresentation.CONNECTING,
             QuickSettingsTilePresentation.DISCONNECTING -> Tile.STATE_UNAVAILABLE
@@ -122,7 +123,7 @@ class NirangTileService : TileService() {
         tile.icon = Icon.createWithResource(this, R.drawable.ic_qs_nirang)
         tile.label = getString(R.string.quick_tile_label)
         val status = getString(
-            when (presentation) {
+            if (snapshot.trafficBlocked) R.string.vpn_traffic_blocked else when (presentation) {
                 QuickSettingsTilePresentation.CONNECTED -> R.string.quick_tile_connected
                 QuickSettingsTilePresentation.CONNECTING -> R.string.quick_tile_connecting
                 QuickSettingsTilePresentation.DISCONNECTING -> R.string.quick_tile_disconnecting

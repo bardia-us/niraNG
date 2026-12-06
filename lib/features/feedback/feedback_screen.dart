@@ -12,8 +12,10 @@ import '../../core/widgets/glass_surface.dart';
 import '../../core/widgets/connection_diagnostics_dialog.dart';
 
 // Memory-only draft: leaving Feedback to reproduce UI lag must retain the text.
-// No configuration attachment consent or device data is retained here.
 String _feedbackMessageDraft = '';
+// Only non-config reports can be resumed across visits. Full configuration
+// attachments and their consent stay scoped to the current screen.
+Map<String, Object?>? _feedbackRetryDraft;
 
 class FeedbackScreen extends ConsumerStatefulWidget {
   const FeedbackScreen({super.key});
@@ -29,6 +31,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   bool _includeDiagnostics = true, _includeConfig = false, _sent = false;
   String? _error, _contextError;
   String _reportId = _uuid();
+  Map<String, Object?>? _retryPayload;
   int _contextRevision = 0;
   bool _startingCapture = false;
   final _capture = UiLagCapture.instance;
@@ -46,6 +49,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
 
   void _changed() {
     _reportId = _uuid();
+    _retryPayload = null;
     _sent = false;
     _error = null;
   }
@@ -56,6 +60,20 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     _message.text = _feedbackMessageDraft;
     _lastUiResult = _capture.result;
     _capture.addListener(_captureChanged);
+    final retry = _feedbackRetryDraft;
+    _feedbackRetryDraft = null;
+    if (retry != null && identical(retry['ui_metrics'], _capture.result)) {
+      _retryPayload = retry;
+      _reportId = retry['report_id']! as String;
+      _diagnostics = retry['diagnostics'] as Map?;
+      _includeDiagnostics = _diagnostics != null;
+      _subject = {
+        if (retry.containsKey('selected_server'))
+          'selected_server': retry['selected_server'],
+      };
+      _error = 'feedback_failed';
+      return;
+    }
     _loadSubject();
     if (_capture.active || _capture.finishing || _capture.result != null) {
       _includeDiagnostics = false;
@@ -113,7 +131,10 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
 
   Future<void> _loadSubject() async {
     final revision = ++_contextRevision;
-    setState(() => _configLoading = true);
+    setState(() {
+      _configLoading = true;
+      _subject.remove('selected_config');
+    });
     try {
       final data = await NirangNative.feedbackContext(
         includeConfig: _includeConfig,
@@ -154,26 +175,37 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     }
   }
 
-  Map<String, Object?> _payload() => {
-    'report_id': _reportId,
-    'message': _message.text.trim(),
-    if (_capture.result != null) 'ui_metrics': _capture.result,
-    if (_includeDiagnostics &&
-        _diagnostics != null &&
-        _diagnostics!['stale'] != true)
-      'diagnostics': _diagnostics,
-    if (_subject['selected_server'] is Map)
-      'selected_server': _subject['selected_server'],
-    if (_includeConfig && _subject['selected_config'] is String)
-      'selected_config': _subject['selected_config'],
-  };
+  Map<String, Object?> _payload() =>
+      _retryPayload ??
+      {
+        'report_id': _reportId,
+        'message': _message.text.trim(),
+        if (_capture.result != null) 'ui_metrics': _capture.result,
+        if (_includeDiagnostics &&
+            _diagnostics != null &&
+            _diagnostics!['stale'] != true)
+          'diagnostics': _diagnostics,
+        if (_subject['selected_server'] is Map)
+          'selected_server': _subject['selected_server'],
+        if (_includeConfig && _subject['selected_config'] is String)
+          'selected_config': _subject['selected_config'],
+      };
   String _exportText() {
     final data = _payload();
     return 'niraNG feedback\n${_message.text.trim()}\n\n${const JsonEncoder.withIndent('  ').convert(data)}';
   }
 
+  bool get _canSend =>
+      !_sending &&
+      !_sent &&
+      !_configLoading &&
+      !_startingCapture &&
+      !_capture.active &&
+      !_capture.finishing &&
+      !(_includeDiagnostics && _checking);
+
   Future<void> _send() async {
-    if (_sending || _sent) return;
+    if (!_canSend) return;
     final data = _payload();
     if (utf8.encode(_message.text.trim()).length > 4000) {
       setState(() => _error = 'long');
@@ -192,14 +224,19 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
     setState(() {
       _sending = true;
       _error = null;
+      _retryPayload = data;
     });
     try {
       final result = await NirangNative.submitFeedback(data);
       if (result['ok'] != true) {
         throw PlatformException(code: 'feedback_failed');
       }
-      _feedbackMessageDraft = '';
-      if (mounted) setState(() => _sent = true);
+      if (mounted) {
+        setState(() => _sent = true);
+      } else if (identical(_feedbackRetryDraft, data)) {
+        _feedbackMessageDraft = '';
+        _feedbackRetryDraft = null;
+      }
     } on PlatformException catch (e) {
       if (mounted) setState(() => _error = e.code);
     } catch (_) {
@@ -216,6 +253,12 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
       _feedbackMessageDraft = String.fromCharCodes(
         _message.text.runes.take(4000),
       );
+      final retry = _retryPayload;
+      _feedbackRetryDraft =
+          retry != null && !retry.containsKey('selected_config') ? retry : null;
+    } else {
+      _feedbackMessageDraft = '';
+      _feedbackRetryDraft = null;
     }
     if (_checking) {
       unawaited(NirangNative.cancelConnectionDiagnosis().catchError((_) {}));
@@ -226,7 +269,10 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      PopScope(canPop: !_sending, child: _buildPage(context));
+
+  Widget _buildPage(BuildContext context) {
     final bytes = utf8.encode(_message.text.trim()).length;
     final subject = _subject['selected_server'];
     final error = switch (_error) {
@@ -263,10 +309,11 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
         'سرور اجازهٔ ارسال این گزارش را نداد؛ دسترسی را بررسی کن.',
       ),
       _ => t(
-        'Report was not delivered. Your text is kept; retry or copy it.',
-        'گزارش ارسال نشد؛ متن حفظ شده، دوباره تلاش کن یا کپی بگیر.',
+        'Delivery could not be confirmed. Your text is kept; retry or copy it.',
+        'دریافت گزارش تأیید نشد. متن حفظ شده؛ دوباره تلاش کن یا کپی بگیر.',
       ),
     };
+    final canExport = !_sending && (!_includeConfig || !_configLoading);
     return Scaffold(
       appBar: AppBar(
         title: Text(t('Feedback & problem report', 'ارسال فیدبک و گزارش مشکل')),
@@ -481,16 +528,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                     ? t('Sending…', 'در حال ارسال…')
                     : t('Send to administrator', 'ارسال به مدیر'),
                 icon: Icons.send_rounded,
-                onPressed:
-                    _sending ||
-                        _startingCapture ||
-                        _capture.active ||
-                        _capture.finishing ||
-                        (_includeDiagnostics && _checking) ||
-                        _configLoading ||
-                        _sent
-                    ? null
-                    : _send,
+                onPressed: _canSend ? _send : null,
               ),
               const SizedBox(height: 14),
               Row(
@@ -499,7 +537,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                     child: DiagnosticAction(
                       label: t('Copy', 'کپی'),
                       icon: Icons.copy_rounded,
-                      onPressed: _sending
+                      onPressed: !canExport
                           ? null
                           : () async {
                               await Clipboard.setData(
@@ -522,7 +560,7 @@ class _FeedbackScreenState extends ConsumerState<FeedbackScreen> {
                     child: DiagnosticAction(
                       label: t('Share', 'اشتراک‌گذاری'),
                       icon: Icons.share_rounded,
-                      onPressed: _sending
+                      onPressed: !canExport
                           ? null
                           : () async {
                               try {

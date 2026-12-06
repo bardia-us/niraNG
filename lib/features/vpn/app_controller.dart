@@ -491,6 +491,7 @@ class AppController extends AsyncNotifier<AppSnapshot> {
             publicCountry: connection.publicCountry,
             publicCity: connection.publicCity,
             publicIpChecked: connection.publicIpChecked,
+            trafficBlocked: connection.trafficBlocked,
             error: _message(
               'This server is not for connection. Please select another server.',
               'این سرور برای اتصال نیست. لطفاً سرور دیگری انتخاب کنید.',

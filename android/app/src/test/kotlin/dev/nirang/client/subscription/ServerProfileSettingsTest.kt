@@ -27,11 +27,17 @@ class ServerProfileSettingsTest {
     }
 
     @Test
-    fun `profile FinalMask does not apply to Reality`() {
+    fun `XHTTP Reality forwards profile QUIC settings to FinalMask`() {
         val stream = org.json.JSONObject(dev.nirang.client.xray.XrayConfigBuilder.buildSafeFallbackConfig(
-            server(security = "reality", transport = "tcp", parameters = mapOf("fm" to "{\"tcp\":[]}", "pbk" to "public-key")),
+            server(security = "reality", transport = "xhttp", parameters = mapOf(
+                "fm" to """{"quicParams":{"congestion":"bbr","keepAlivePeriod":10}}""",
+                "pbk" to "public-key",
+            )),
         )).getJSONArray("outbounds").getJSONObject(0).getJSONObject("streamSettings")
-        assertFalse(stream.has("finalmask"))
+        val quic = stream.getJSONObject("finalmask").getJSONObject("quicParams")
+        assertEquals("bbr", quic.getString("congestion"))
+        assertEquals(10, quic.getInt("keepAlivePeriod"))
+        assertEquals("reality", stream.getString("security"))
     }
 
     private fun server(

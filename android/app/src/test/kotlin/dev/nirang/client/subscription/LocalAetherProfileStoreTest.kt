@@ -27,6 +27,17 @@ class LocalAetherProfileStoreTest {
         assertEquals(created,store().load().last())
         assertEquals(created.id,store().save(created.id,"renamed",created.payload).id)
     }
+    @Test fun `upgrade replaces an untouched old preset and retains a renamed one`() {
+        val file = File(temporary.newFolder(), "profiles")
+        val old = "aether://?protocol=wg-over-masque&scan=balanced&ip=v4&transport=h2&outer=162.159.199.65%3A443&psiphon_mode=auto"
+        val untouched = AetherProfiles.fromUri("$old&psiphon=chain", "builtin_aether_psiphon", "Aether · Psiphon")
+        val renamed = AetherProfiles.fromUri("$old&psiphon=off", "builtin_aether_plain", "Mine")
+        file.writeText(org.json.JSONObject().put("version", 1).put("profiles", org.json.JSONArray(
+            listOf(untouched, renamed).map(CustomProfile::toPrivateJson),
+        )).toString())
+        val store = LocalAetherProfileStore(file, File::readText) { target, value -> target.writeText(value) }
+        assertEquals(listOf(AetherProfiles.defaults().first(), renamed, AetherProfiles.irancellPreset()), store.load())
+    }
     @Test fun `failed validation and failed writes retain previous stored data`() {
         val file=File(temporary.newFolder(),"profiles")
         val store=LocalAetherProfileStore(file,{it.readText()},{f,t->f.writeText(t)})

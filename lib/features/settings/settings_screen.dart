@@ -111,6 +111,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ),
               ),
               SwitchListTile(
+                secondary: const Icon(Icons.shield_outlined),
+                title: Text(context.s('killSwitch')),
+                subtitle: Text(
+                  context.s(
+                    settings.connectionMode == 'vpn'
+                        ? 'killSwitchSummary'
+                        : 'killSwitchVpnOnly',
+                  ),
+                ),
+                value: settings.connectionMode == 'vpn' && settings.killSwitch,
+                onChanged: settings.connectionMode == 'vpn'
+                    ? (value) => _perform(
+                        context,
+                        () => controller.updateSettings({'killSwitch': value}),
+                      )
+                    : null,
+              ),
+              SwitchListTile(
                 secondary: const Icon(Icons.dns_outlined),
                 title: Text(context.s('enableLocalDns')),
                 subtitle: Text(context.s('enableLocalDnsSummary')),
@@ -491,10 +509,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         controller.updateSettings({'directDns': value}),
                   ),
                 ),
+              for (final (key, enabled) in [
+                ('dnsParallelQuery', settings.dnsParallelQuery),
+                ('dnsServeStale', settings.dnsServeStale),
+                ('dnsValidateRegion', settings.dnsValidateRegion),
+              ])
+                SwitchListTile(
+                  title: Text(context.s(key)),
+                  subtitle: Text(context.s('${key}Summary')),
+                  value: enabled,
+                  onChanged: (value) => _perform(
+                    context,
+                    () => controller.updateSettings({key: value}),
+                  ),
+                ),
               ListTile(
                 leading: const Icon(Icons.account_tree_outlined),
                 title: Text(context.s('domainStrategy')),
-                subtitle: Text(settings.domainStrategy),
+                subtitle: Text(
+                  settings.routingMode == 'bypassIran' &&
+                          settings.domainStrategy == 'AsIs'
+                      ? context.s('domainStrategyIranAuto')
+                      : settings.domainStrategy,
+                ),
                 onTap: () => _chooseValue(
                   context,
                   title: context.s('domainStrategy'),

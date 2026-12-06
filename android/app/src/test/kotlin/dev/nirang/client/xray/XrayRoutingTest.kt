@@ -90,6 +90,12 @@ class XrayRoutingTest {
         val domains = direct.flatMap { it.optJSONArray("domain").strings() }
         val ips = direct.flatMap { it.optJSONArray("ip").strings() }
 
+        assertEquals("IPIfNonMatch", routing.getString("domainStrategy"))
+        assertEquals("IPOnDemand", XrayConfigBuilder.buildRouting(
+            routingMode = "bypassIran",
+            domainStrategy = "IPOnDemand",
+            iranCidrs = cidrs,
+        ).getString("domainStrategy"))
         assertTrue(domains.contains("domain:ir"))
         assertTrue(domains.contains("full:localhost"))
         assertTrue(ips.contains("10.0.0.0/8"))

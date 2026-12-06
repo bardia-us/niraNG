@@ -185,6 +185,11 @@ class AppStrings {
       'invalidVpnAddress': 'Enter a private IPv4 interface address with CIDR.',
       'vpnSettings': 'VPN settings',
       'connectionMode': 'Connection mode',
+      'killSwitch': 'Kill switch',
+      'killSwitchSummary':
+          'Pause traffic while niraNG reconnects after an interruption.',
+      'killSwitchVpnOnly': 'Available in VPN mode',
+      'killSwitchBlocking': 'Traffic paused · Reconnecting',
       'vpn': 'VPN mode',
       'proxy': 'Proxy mode',
       'enableLocalDns': 'Enable local DNS',
@@ -244,7 +249,17 @@ class AppStrings {
       'invalidFragmentMaxSplit': 'Enter a value from 0 to 10000.',
       'disabled': 'Disabled',
       'remoteDns': 'Remote DNS',
+      'dnsParallelQuery': 'Parallel DNS queries',
+      'dnsParallelQuerySummary':
+          'Ask eligible Xray resolvers in parallel. Paused when FakeDNS is active.',
+      'dnsServeStale': 'Use expired DNS cache',
+      'dnsServeStaleSummary':
+          'Xray can use a cached answer for up to 5 minutes after expiry while it refreshes.',
+      'dnsValidateRegion': 'Validate DNS region',
+      'dnsValidateRegionSummary':
+          'With Iran bypass and Direct DNS active in Xray, use Remote DNS if a direct answer for a .ir domain is outside Iran.',
       'domainStrategy': 'Domain strategy',
+      'domainStrategyIranAuto': 'IPIfNonMatch (automatic for Iran bypass)',
       'subscriptionUpdate': 'Subscription updates',
       'autoUpdate': 'Auto update',
       'updateInterval': 'Update interval',
@@ -528,6 +543,11 @@ class AppStrings {
       'invalidVpnAddress': 'یک آدرس خصوصی IPv4 همراه CIDR وارد کنید.',
       'vpnSettings': 'تنظیمات VPN',
       'connectionMode': 'حالت اتصال',
+      'killSwitch': 'کیل‌سوئیچ',
+      'killSwitchSummary':
+          'در زمان قطعی، ترافیک را تا اتصال دوبارهٔ نیرا متوقف می‌کند.',
+      'killSwitchVpnOnly': 'در حالت VPN قابل استفاده است',
+      'killSwitchBlocking': 'ترافیک متوقف شده · تلاش برای اتصال',
       'vpn': 'حالت VPN',
       'proxy': 'حالت پروکسی',
       'enableLocalDns': 'فعال‌سازی DNS محلی',
@@ -584,7 +604,18 @@ class AppStrings {
       'invalidFragmentMaxSplit': 'عددی بین ۰ تا ۱۰۰۰۰ وارد کنید.',
       'disabled': 'غیرفعال',
       'remoteDns': 'DNS راه‌دور',
+      'dnsParallelQuery': 'پرس‌وجوی هم‌زمان DNS',
+      'dnsParallelQuerySummary':
+          'هستهٔ Xray از چند سرور DNS مجاز هم‌زمان می‌پرسد. با فعال بودن FakeDNS موقتاً غیرفعال است.',
+      'dnsServeStale': 'استفاده از کش منقضی DNS',
+      'dnsServeStaleSummary':
+          'هستهٔ Xray هنگام گرفتن پاسخ تازه، تا ۵ دقیقه بعد از انقضا از پاسخ قبلی استفاده می‌کند.',
+      'dnsValidateRegion': 'بررسی منطقهٔ پاسخ DNS',
+      'dnsValidateRegionSummary':
+          'وقتی بای‌پس ایران و DNS مستقیم در Xray فعال‌اند، اگر پاسخ مستقیم برای دامنهٔ .ir خارج از ایران باشد، از DNS راه‌دور می‌پرسد.',
       'domainStrategy': 'راهبرد دامنه',
+      'domainStrategyIranAuto':
+          'بررسی IP بعد از دامنه (خودکار برای عبور مستقیم ایران)',
       'subscriptionUpdate': 'به‌روزرسانی اشتراک',
       'autoUpdate': 'به‌روزرسانی خودکار',
       'updateInterval': 'فاصله به‌روزرسانی',

@@ -33,6 +33,14 @@ class AetherProfilesTest {
         val defaults=AetherProfiles.defaults()
         assertEquals(3,defaults.size)
         assertEquals("chain",JSONObject(defaults.first().payload).getString("psiphon"))
+        for (profile in defaults.take(2)) {
+            val options = JSONObject(profile.payload)
+            assertEquals("masque", options.getString("mode"))
+            assertEquals("both", options.getString("ipFamily"))
+            assertFalse(options.has("endpoint"))
+            assertFalse(options.has("outerEndpoint"))
+        }
+        assertEquals("off", JSONObject(defaults[1].payload).getString("psiphon"))
         assertEquals("off",JSONObject(defaults.last().payload).getString("psiphon"))
         assertTrue(defaults.all { it.name != "test" })
         assertEquals("WireGuard | Irancell", defaults.last().name)

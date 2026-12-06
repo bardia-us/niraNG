@@ -40,14 +40,44 @@ class NirangVpnService : VpnService() {
     private val startGuard = AtomicBoolean(false)
     private val foregroundActive = AtomicBoolean(false)
     private val operationGate = ConnectionOperationGate()
+    private val tunnelLock = Any()
+    private var blockingTunnel: ParcelFileDescriptor? = null
+    private var blockedRetry: Runnable? = null
+    private var blockedRetryCount = 0
+    private val checkCoreHealth = object : Runnable {
+        override fun run() {
+            if (ConnectionStore.state() != ConnectionState.CONNECTED || !killSwitchEnabled()) return
+            val operation = operationGate.current()
+            val activeCore = connectionCore
+            val running = activeCore?.isRunning() ?: XrayCore.isRunning()
+            if (!running) {
+                submit {
+                    if (operationGate.isCurrent(operation) && ConnectionStore.state() == ConnectionState.CONNECTED &&
+                        killSwitchEnabled() && !(connectionCore?.isRunning() ?: XrayCore.isRunning())
+                    ) failAndStop("Connection core stopped", operation)
+                }
+            }
+            mainHandler.postDelayed(this, CORE_HEALTH_INTERVAL_MS)
+        }
+    }
     private data class PublicIpRequest(val providerUrl: String, val serverId: String, val operation: Long,
         val network: dev.nirang.client.cores.aether.EndpointNetwork?)
     private val publicIpRefreshGate = PublicIpRefreshGate<PublicIpRequest>(SystemClock::elapsedRealtime)
     private val connectionListener: (ConnectionSnapshot) -> Unit = { snapshot ->
         mainHandler.post {
+            val current = ConnectionStore.current()
             if (NotificationControlPolicy.shouldUpdateNotification(
-                    foregroundActive.get(), snapshot.state, ConnectionStore.state(),
-                )) updateNotification(snapshot)
+                    foregroundActive.get(), snapshot.state, current.state, current.trafficBlocked,
+                )) updateNotification(current)
+            if (current.trafficBlocked) {
+                scheduleBlockedReconnect(current)
+            } else {
+                cancelBlockedReconnect()
+                if (current.state == ConnectionState.CONNECTED || current.state == ConnectionState.DISCONNECTED) {
+                    blockedRetryCount = 0
+                }
+            }
+            updateCoreHealthCheck()
             NirangTileService.requestRefresh(applicationContext)
         }
     }
@@ -82,7 +112,17 @@ class NirangVpnService : VpnService() {
         runCatching {
         when (intent?.action) {
             ACTION_STOP -> stopImmediately(false)
-            ACTION_STOP_PRESERVING_ERROR -> stopImmediately(true)
+            ACTION_STOP_PRESERVING_ERROR -> {
+                if (ConnectionStore.state() != ConnectionState.ERROR) return@runCatching
+                if (holdTraffic(operationGate.current())) {
+                    operationGate.cancel()
+                    stopCoreAsync()
+                    val snapshot = ConnectionStore.current()
+                    ConnectionStore.transition(ConnectionState.ERROR, snapshot.serverId, snapshot.serverName, snapshot.error, trafficBlocked = true)
+                } else {
+                    stopImmediately(true)
+                }
+            }
             ACTION_STOP_FOR_RESTART -> {
                 val generation = intent.getLongExtra(EXTRA_RESTART_GENERATION, 0L)
                 if (!VpnRestartCoordinator.isCurrentGeneration(generation)) return@runCatching
@@ -93,36 +133,36 @@ class NirangVpnService : VpnService() {
                 // now; queuing stop behind it leaves restart uncancellable for minutes.
                 stopForRestartInternal(generation, serverId, serverName, operation)
             }
-            ACTION_START -> {
-                if (
-                    ConnectionStore.state() in setOf(
-                        ConnectionState.CONNECTED,
-                        ConnectionState.PREPARING,
-                        ConnectionState.CONNECTING,
-                        ConnectionState.SWITCHING,
-                        ConnectionState.RECONNECTING,
-                        ConnectionState.STOPPING,
-                    )
-                ) {
-                    return@runCatching
-                }
-                val operation = operationGate.begin()
-                val serverId = intent.getStringExtra(EXTRA_SERVER_ID)
-                val selected = SubscriptionRepository(this).run {
-                    serverId?.let(::server) ?: selectedServer()
-                }
-                ConnectionStore.transition(ConnectionState.PREPARING, selected?.id, selected?.name)
-                foregroundActive.set(true)
-                startForeground(NOTIFICATION_ID, buildNotification(ConnectionStore.current()))
-                val allowFallback = intent.getBooleanExtra(EXTRA_ALLOW_FALLBACK, true)
-                submit { startInternal(serverId, allowFallback, operation) }
-            }
+            ACTION_START -> beginConnection(
+                intent.getStringExtra(EXTRA_SERVER_ID),
+                intent.getBooleanExtra(EXTRA_ALLOW_FALLBACK, true),
+            )
             ACTION_SWITCH -> intent.getStringExtra(EXTRA_SERVER_ID)?.let {
                 VpnRestartCoordinator.request(applicationContext, it)
             }
         }
         }.onFailure(::handleLifecycleFailure)
         return START_NOT_STICKY
+    }
+
+    private fun beginConnection(serverId: String?, allowFallback: Boolean) {
+        if (ConnectionStore.state() in setOf(
+                ConnectionState.CONNECTED,
+                ConnectionState.PREPARING,
+                ConnectionState.CONNECTING,
+                ConnectionState.SWITCHING,
+                ConnectionState.RECONNECTING,
+                ConnectionState.STOPPING,
+            )
+        ) return
+        val operation = operationGate.begin()
+        val selected = SubscriptionRepository(this).run {
+            serverId?.let(::server) ?: selectedServer()
+        }
+        ConnectionStore.transition(ConnectionState.PREPARING, selected?.id, selected?.name)
+        foregroundActive.set(true)
+        startForeground(NOTIFICATION_ID, buildNotification(ConnectionStore.current()))
+        submit { startInternal(serverId, allowFallback, operation) }
     }
 
     override fun onRevoke() {
@@ -135,11 +175,17 @@ class NirangVpnService : VpnService() {
         publicIpRefreshGate.invalidate()
         operationGate.cancel()
         foregroundActive.set(false)
+        mainHandler.removeCallbacks(checkCoreHealth)
+        cancelBlockedReconnect()
         removeForegroundNotification()
         ConnectionStore.removeListener(connectionListener)
         closeTunnelAndCallbacks()
+        closeBlockingTunnel()
         stopCoreAsync()
-        if (ConnectionStore.state() !in setOf(ConnectionState.DISCONNECTED, ConnectionState.RESTARTING, ConnectionState.ERROR)) {
+        val snapshot = ConnectionStore.current()
+        if (snapshot.trafficBlocked) {
+            ConnectionStore.transition(ConnectionState.ERROR, snapshot.serverId, snapshot.serverName, snapshot.error)
+        } else if (snapshot.state !in setOf(ConnectionState.DISCONNECTED, ConnectionState.RESTARTING, ConnectionState.ERROR)) {
             ConnectionStore.transition(ConnectionState.DISCONNECTED)
         }
         NirangTileService.requestRefresh(applicationContext)
@@ -158,7 +204,7 @@ class NirangVpnService : VpnService() {
             return
         }
         val repository = SubscriptionRepository(this)
-        val server = requestedServerId?.let(repository::server) ?: repository.selectedServer()
+        val server = if (requestedServerId == null) repository.selectedServer() else repository.server(requestedServerId)
         if (server == null) {
             failAndStop("No server is available")
             return
@@ -176,6 +222,9 @@ class NirangVpnService : VpnService() {
         currentMode = settings.connectionMode
 
         try {
+            if (currentMode == "vpn" && settings.killSwitch) {
+                holdTraffic(operation)
+            }
             CoreTeardownFence.shared.awaitPreviousStops { operationGate.isCurrent(operation) }
             val iranCidrs = if(server.customProfile == null || server.customProfile.engine == "aether") routingCidrs(settings) else emptyList()
             if (currentMode == "vpn" && prepare(this) != null) error("VPN permission is not granted")
@@ -185,11 +234,14 @@ class NirangVpnService : VpnService() {
             currentConfig=core.configuration
             core.prepare()
             check(operationGate.isCurrent(operation)) { CANCELLED_OPERATION }
-            vpnInterface = if (currentMode == "vpn" && !core.ownsTunnel) {
-                (if(server.customProfile?.engine == "xray") buildCustomVpnInterface(server.name,core.tunMtu(),settings) else buildVpnInterface(server.name,settings))
-                    ?: error("Android could not establish the VPN interface")
-            } else {
-                null
+            synchronized(tunnelLock) {
+                check(operationGate.isCurrent(operation)) { CANCELLED_OPERATION }
+                vpnInterface = if (currentMode == "vpn" && !core.ownsTunnel) {
+                    (if(server.customProfile?.engine == "xray") buildCustomVpnInterface(server.name,core.tunMtu(),settings) else buildVpnInterface(server.name,settings))
+                        ?: error("Android could not establish the VPN interface")
+                } else {
+                    null
+                }
             }
             check(operationGate.isCurrent(operation)) { CANCELLED_OPERATION }
             ConnectionStore.transition(ConnectionState.CONNECTING, server.id, server.name)
@@ -199,6 +251,7 @@ class NirangVpnService : VpnService() {
                 return
             }
             if(!core.ownsTunnel) registerNetworkCallback(operation)
+            closeBlockingTunnel(operation)
             ConnectionStore.transition(ConnectionState.CONNECTED, server.id, server.name)
             markLastWorking(server.id)
             SafeLog.info(this, "VPN started")
@@ -211,7 +264,7 @@ class NirangVpnService : VpnService() {
                 return
             }
             if (allowFallback && server.customProfile == null && tryStartLastWorkingServer(settings, repository, operation)) return
-            failAndStop(if(server.customProfile != null) "Custom connection failed; verify this profile and its core compatibility" else error.message ?: "Connection failed")
+            failAndStop(if(server.customProfile != null) "Custom connection failed; verify this profile and its core compatibility" else error.message ?: "Connection failed", operation)
             return
         } finally {
             startGuard.set(false)
@@ -257,6 +310,7 @@ class NirangVpnService : VpnService() {
                 NativeEvents.emit("settings", safeSettings.toMap())
             }
             registerNetworkCallback(operation)
+            closeBlockingTunnel(operation)
             ConnectionStore.transition(
                 ConnectionState.CONNECTED,
                 fallback.id,
@@ -438,7 +492,7 @@ class NirangVpnService : VpnService() {
             }
         }
         if (!operationGate.isCurrent(operation) || !underlyingNetworks.isCurrent(candidate)) return
-        failAndStop("Unable to reconnect after network change")
+        failAndStop("Unable to reconnect after network change", operation)
     }
 
     private fun requestPublicIpRefresh(
@@ -519,8 +573,8 @@ class NirangVpnService : VpnService() {
     private fun routingCidrs(settings: NativeSettings): List<String> =
         if (settings.routingMode == "bypassIran") IranCidrRepository.load(applicationContext) else emptyList()
 
-    private fun failAndStop(message: String) {
-        if (ConnectionStore.state() == ConnectionState.DISCONNECTED) return
+    private fun failAndStop(message: String, operation: Long = operationGate.current()) {
+        if (!operationGate.isCurrent(operation) || ConnectionStore.state() == ConnectionState.DISCONNECTED) return
         val technicalMessage = message
             .replace(Regex("https?://\\S+", RegexOption.IGNORE_CASE), "endpoint")
             .replace(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F-]{27,}"), "identifier")
@@ -528,13 +582,20 @@ class NirangVpnService : VpnService() {
             .replace(Regex("[A-Za-z0-9_+/-]{48,}={0,2}"), "[redacted value]")
             .take(1_200)
         SafeLog.error(this, "Connection error: $technicalMessage")
+        val held = holdTraffic(operation)
+        if (!operationGate.isCurrent(operation)) return
+        if (held) {
+            operationGate.cancel()
+            stopCoreAsync()
+        }
         ConnectionStore.transition(
             ConnectionState.ERROR,
             currentServerId,
             currentServerName,
             technicalMessage.take(240),
+            trafficBlocked = held,
         )
-        stopInternal(true)
+        if (!held) stopInternal(true)
         startGuard.set(false)
     }
 
@@ -564,6 +625,7 @@ class NirangVpnService : VpnService() {
         SafeLog.error(this, "VPN service lifecycle failure: ${error.javaClass.simpleName}")
         ConnectionStore.transition(ConnectionState.ERROR, currentServerId, currentServerName, "VPN service could not start")
         runCatching { cleanupResources() }
+        closeBlockingTunnel()
         removeForegroundNotification()
         stopSelf()
     }
@@ -573,6 +635,7 @@ class NirangVpnService : VpnService() {
         operationGate.cancel()
         if (!preserveError) ConnectionStore.transition(ConnectionState.STOPPING, currentServerId, currentServerName)
         cleanupResources()
+        closeBlockingTunnel()
         if (!preserveError) ConnectionStore.transition(ConnectionState.DISCONNECTED)
         SafeLog.info(this, "VPN stopped")
         removeForegroundNotification()
@@ -587,6 +650,7 @@ class NirangVpnService : VpnService() {
         startGuard.set(false)
         if (!preserveError) ConnectionStore.transition(ConnectionState.DISCONNECTED)
         closeTunnelAndCallbacks()
+        closeBlockingTunnel()
         currentConfig = null
         currentServerId = null
         currentServerName = null
@@ -599,8 +663,10 @@ class NirangVpnService : VpnService() {
 
     private fun stopForRestartInternal(generation: Long, serverId: String?, serverName: String?, operation: Long) {
         if (!operationGate.isCurrent(operation)) return
-        foregroundActive.set(false)
+        val held = holdTraffic(operation)
+        if (!held) foregroundActive.set(false)
         closeTunnelAndCallbacks()
+        if (!held) closeBlockingTunnel()
         currentConfig = null
         currentServerId = null
         currentServerName = null
@@ -610,9 +676,70 @@ class NirangVpnService : VpnService() {
         if (!operationGate.isCurrent(operation)) return
         ConnectionStore.transition(ConnectionState.RESTARTING, serverId, serverName)
         SafeLog.info(this, "VPN service stopped for restart")
-        removeForegroundNotification()
+        if (!held) removeForegroundNotification()
         VpnRestartCoordinator.onServiceStopped(generation)
-        stopSelf()
+        if (!held) stopSelf()
+    }
+
+    private fun killSwitchEnabled(): Boolean = NativeSettings(this).let {
+        it.connectionMode == "vpn" && it.killSwitch
+    }
+
+    private fun updateCoreHealthCheck() {
+        mainHandler.removeCallbacks(checkCoreHealth)
+        if (ConnectionStore.state() == ConnectionState.CONNECTED && killSwitchEnabled()) {
+            mainHandler.postDelayed(checkCoreHealth, CORE_HEALTH_INTERVAL_MS)
+        }
+    }
+
+    private fun scheduleBlockedReconnect(snapshot: ConnectionSnapshot) {
+        val serverId = snapshot.serverId ?: return
+        if (blockedRetry != null || !foregroundActive.get() || !killSwitchEnabled()) return
+        val operation = operationGate.current()
+        val delay = BLOCKED_RETRY_DELAYS_MS[blockedRetryCount.coerceAtMost(BLOCKED_RETRY_DELAYS_MS.lastIndex)]
+        blockedRetryCount = (blockedRetryCount + 1).coerceAtMost(BLOCKED_RETRY_DELAYS_MS.lastIndex)
+        blockedRetry = Runnable {
+            blockedRetry = null
+            if (operationGate.isCurrent(operation) && foregroundActive.get() &&
+                ConnectionStore.current().trafficBlocked && killSwitchEnabled()
+            ) runCatching { beginConnection(serverId, allowFallback = false) }.onFailure(::handleLifecycleFailure)
+        }.also { mainHandler.postDelayed(it, delay) }
+    }
+
+    private fun cancelBlockedReconnect() {
+        blockedRetry?.let(mainHandler::removeCallbacks)
+        blockedRetry = null
+    }
+
+    private fun holdTraffic(operation: Long): Boolean = synchronized(tunnelLock) {
+        if (!foregroundActive.get() || !operationGate.isCurrent(operation) ||
+            currentMode != "vpn" || !killSwitchEnabled()
+        ) return@synchronized false
+        // Establish the blocking routes before closing the active FD. Android
+        // replaces the old VPN routes in the same handoff.
+        val replacement = runCatching {
+            Builder().setSession(getString(R.string.vpn_traffic_blocked))
+                .addAddress("10.111.222.1", 32).addRoute("0.0.0.0", 0)
+                .addAddress("fd00:111:222::1", 128).addRoute("::", 0)
+                .addDnsServer("10.111.222.2")
+                .addDisallowedApplication(packageName)
+                .setUnderlyingNetworks(emptyArray())
+                .establish()
+        }.getOrNull()
+        if (replacement == null) {
+            SafeLog.warning(this, "Kill switch could not establish its blocking tunnel")
+            return@synchronized false
+        }
+        runCatching { blockingTunnel?.close() }
+        blockingTunnel = replacement
+        closeTunnelAndCallbacks()
+        true
+    }
+
+    private fun closeBlockingTunnel(operation: Long? = null) = synchronized(tunnelLock) {
+        if (operation != null && !operationGate.isCurrent(operation)) return@synchronized
+        runCatching { blockingTunnel?.close() }
+        blockingTunnel = null
     }
 
     private fun cleanupResources() {
@@ -628,7 +755,7 @@ class NirangVpnService : VpnService() {
         unregisterNetworkCallback()
     }
 
-    private fun closeTunnelAndCallbacks() {
+    private fun closeTunnelAndCallbacks() = synchronized(tunnelLock) {
         val tunnel = vpnInterface
         vpnInterface = null
         runCatching { tunnel?.close() }
@@ -694,7 +821,7 @@ class NirangVpnService : VpnService() {
                 ConnectionState.CONNECTED -> R.string.vpn_connected
                 ConnectionState.RECONNECTING -> R.string.vpn_reconnecting
                 ConnectionState.STOPPING -> R.string.vpn_stopping
-                ConnectionState.ERROR -> R.string.vpn_error
+                ConnectionState.ERROR -> if (snapshot.trafficBlocked) R.string.vpn_traffic_blocked else R.string.vpn_error
                 ConnectionState.DISCONNECTED -> R.string.vpn_disconnected
                 else -> R.string.vpn_connecting
             },
@@ -715,7 +842,7 @@ class NirangVpnService : VpnService() {
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
             .setNumber(NotificationControlPolicy.badgeCount(snapshot.state))
-        if (NotificationControlPolicy.action(snapshot.state) == NotificationControlAction.DISCONNECT) {
+        if (NotificationControlPolicy.action(snapshot.state, snapshot.trafficBlocked) == NotificationControlAction.DISCONNECT) {
             val disconnectIntent = PendingIntent.getService(
                 this,
                 REQUEST_DISCONNECT,
@@ -750,6 +877,8 @@ class NirangVpnService : VpnService() {
         private const val PUBLIC_IP_ATTEMPTS = 3
         private const val PUBLIC_IP_RETRY_DELAY_MS = 700L
         private const val CANCELLED_OPERATION = "Connection operation was cancelled"
+        private const val CORE_HEALTH_INTERVAL_MS = 1_500L
+        private val BLOCKED_RETRY_DELAYS_MS = longArrayOf(2_000L, 5_000L, 10_000L, 20_000L, 30_000L)
         @Volatile private var liveInstance: NirangVpnService? = null
 
         internal fun diagnosticLockdown(): Boolean = android.os.Build.VERSION.SDK_INT>=29 &&
@@ -794,6 +923,17 @@ class NirangVpnService : VpnService() {
                 context.startService(Intent(context, NirangVpnService::class.java).setAction(ACTION_STOP))
             }.onFailure {
                 SafeLog.warning(context, "VPN stop command could not be delivered")
+            }
+        }
+
+        internal fun onKillSwitchSettingsChanged() {
+            val service = liveInstance ?: return
+            service.mainHandler.post {
+                if (liveInstance !== service) return@post
+                service.updateCoreHealthCheck()
+                if (!service.killSwitchEnabled() && ConnectionStore.current().trafficBlocked) {
+                    service.stopImmediately(false)
+                }
             }
         }
 

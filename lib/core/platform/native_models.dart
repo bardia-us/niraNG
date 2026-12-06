@@ -141,6 +141,7 @@ class ConnectionInfo {
     this.publicCountry,
     this.publicCity,
     this.publicIpChecked = false,
+    this.trafficBlocked = false,
     this.error,
   });
 
@@ -155,6 +156,7 @@ class ConnectionInfo {
     publicCountry: map['publicCountry']?.toString(),
     publicCity: map['publicCity']?.toString(),
     publicIpChecked: map['publicIpChecked'] == true,
+    trafficBlocked: map['trafficBlocked'] == true,
     error: map['error']?.toString(),
   );
 
@@ -168,6 +170,7 @@ class ConnectionInfo {
   final String? publicCountry;
   final String? publicCity;
   final bool publicIpChecked;
+  final bool trafficBlocked;
   final String? error;
 
   bool get isConnected => state == 'connected';
@@ -233,6 +236,7 @@ class NativeSettings {
 
   const NativeSettings({
     this.connectionMode = 'vpn',
+    this.killSwitch = false,
     this.routingMode = 'bypassIran',
     this.localBypassMode = 'auto',
     this.customDomains = '',
@@ -241,6 +245,9 @@ class NativeSettings {
     this.enableFakeDns = false,
     this.remoteDns = 'https://dns.google/dns-query',
     this.directDnsEnabled = false,
+    this.dnsParallelQuery = false,
+    this.dnsServeStale = false,
+    this.dnsValidateRegion = false,
     this.directDns = '',
     this.vpnDns = '1.1.1.1',
     this.vpnInterfaceAddress = '10.10.14.1/30',
@@ -289,6 +296,7 @@ class NativeSettings {
 
   factory NativeSettings.fromMap(Map<dynamic, dynamic> map) => NativeSettings(
     connectionMode: '${map['connectionMode'] ?? 'vpn'}',
+    killSwitch: map['killSwitch'] == true,
     routingMode: '${map['routingMode'] ?? 'bypassIran'}',
     localBypassMode: _choice(map['localBypassMode'], const {
       'auto',
@@ -301,6 +309,9 @@ class NativeSettings {
     enableFakeDns: map['enableFakeDns'] == true,
     remoteDns: '${map['remoteDns'] ?? 'https://dns.google/dns-query'}',
     directDnsEnabled: map['directDnsEnabled'] == true,
+    dnsParallelQuery: map['dnsParallelQuery'] == true,
+    dnsServeStale: map['dnsServeStale'] == true,
+    dnsValidateRegion: map['dnsValidateRegion'] == true,
     directDns: '${map['directDns'] ?? ''}',
     vpnDns: '${map['vpnDns'] ?? '1.1.1.1'}',
     vpnInterfaceAddress: '${map['vpnInterfaceAddress'] ?? '10.10.14.1/30'}',
@@ -350,6 +361,7 @@ class NativeSettings {
   );
 
   final String connectionMode;
+  final bool killSwitch;
   final String routingMode;
   final String localBypassMode;
   final String customDomains;
@@ -358,6 +370,9 @@ class NativeSettings {
   final bool enableFakeDns;
   final String remoteDns;
   final bool directDnsEnabled;
+  final bool dnsParallelQuery;
+  final bool dnsServeStale;
+  final bool dnsValidateRegion;
   final String directDns;
   final String vpnDns;
   final String vpnInterfaceAddress;
@@ -413,6 +428,7 @@ class NativeSettings {
 
     return NativeSettings(
       connectionMode: stringValue('connectionMode', connectionMode),
+      killSwitch: boolValue('killSwitch', killSwitch),
       routingMode: stringValue('routingMode', routingMode),
       localBypassMode: _choice(values['localBypassMode'], const {
         'auto',
@@ -425,6 +441,9 @@ class NativeSettings {
       enableFakeDns: boolValue('enableFakeDns', enableFakeDns),
       remoteDns: stringValue('remoteDns', remoteDns),
       directDnsEnabled: boolValue('directDnsEnabled', directDnsEnabled),
+      dnsParallelQuery: boolValue('dnsParallelQuery', dnsParallelQuery),
+      dnsServeStale: boolValue('dnsServeStale', dnsServeStale),
+      dnsValidateRegion: boolValue('dnsValidateRegion', dnsValidateRegion),
       directDns: stringValue('directDns', directDns),
       vpnDns: stringValue('vpnDns', vpnDns),
       vpnInterfaceAddress: stringValue(

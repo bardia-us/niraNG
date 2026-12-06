@@ -8,6 +8,14 @@ import org.junit.Test
 
 class NotificationControlPolicyTest {
     @Test
+    fun `blocked traffic retains a notification with a disconnect action`() {
+        val state = ConnectionState.ERROR
+        assertTrue(NotificationControlPolicy.shouldUpdateNotification(true, state, state, trafficBlocked = true))
+        assertEquals(NotificationControlAction.DISCONNECT, NotificationControlPolicy.action(state, trafficBlocked = true))
+        assertFalse(NotificationControlPolicy.shouldUpdateNotification(false, state, state, trafficBlocked = true))
+    }
+
+    @Test
     fun `terminal state cannot repost an ongoing notification before teardown finishes`() {
         listOf(ConnectionState.DISCONNECTED, ConnectionState.ERROR).forEach { state ->
             assertFalse(NotificationControlPolicy.shouldUpdateNotification(true, state, state))

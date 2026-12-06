@@ -461,7 +461,8 @@ class NirangBridge(
         val connection = ConnectionStore.snapshot()
         val activeId = connection["serverId"] as? String
         val state = ConnectionStore.state()
-        val requiresSwitch = activeId != null && activeId != id && state in ACTIVE_CONNECTION_STATES
+        val requiresSwitch = activeId != null && activeId != id &&
+            (state in ACTIVE_CONNECTION_STATES || connection["trafficBlocked"] == true)
         ServerSelection.select(
             id, requiresSwitch,
             persist = { repository.select(it) },
@@ -741,6 +742,9 @@ class NirangBridge(
                 val settings = NativeSettings(activity).toMap()
                 val changedKeys = values.keys.mapNotNull { it as? String }
                     .filterTo(mutableSetOf()) { before[it] != settings[it] }
+                if ("killSwitch" in changedKeys || "connectionMode" in changedKeys) {
+                    NirangVpnService.onKillSwitchSettingsChanged()
+                }
                 val connection = ConnectionStore.snapshot()
                 val activeId = connection["serverId"] as? String
                 if (
@@ -793,6 +797,7 @@ class NirangBridge(
         executor.execute {
             runCatching {
                 val settings = NativeSettings(activity).resetAll()
+                NirangVpnService.onKillSwitchSettingsChanged()
                 SubscriptionScheduler.reconcile(activity)
                 val activeId = ConnectionStore.snapshot()["serverId"] as? String
                 if (activeId != null && ConnectionStore.state() in RESTART_ELIGIBLE_STATES) {

@@ -10,12 +10,18 @@ internal object NotificationControlPolicy {
         foregroundActive: Boolean,
         snapshotState: ConnectionState,
         currentState: ConnectionState,
+        trafficBlocked: Boolean = false,
     ): Boolean = foregroundActive && snapshotState == currentState &&
-        currentState !in setOf(ConnectionState.DISCONNECTED, ConnectionState.ERROR)
+        (trafficBlocked || currentState !in setOf(ConnectionState.DISCONNECTED, ConnectionState.ERROR))
 
     fun badgeCount(state: ConnectionState): Int = if (state == ConnectionState.CONNECTED) 1 else 0
 
-    fun action(state: ConnectionState): NotificationControlAction = when (state) {
+    fun action(state: ConnectionState, trafficBlocked: Boolean = false): NotificationControlAction = when {
+        trafficBlocked -> NotificationControlAction.DISCONNECT
+        else -> actionForState(state)
+    }
+
+    private fun actionForState(state: ConnectionState): NotificationControlAction = when (state) {
         ConnectionState.CONNECTED -> NotificationControlAction.DISCONNECT
         ConnectionState.DISCONNECTED,
         ConnectionState.ERROR -> NotificationControlAction.CONNECT

@@ -64,6 +64,25 @@ class DeviceRegistrationPayloadTest {
     }
 
     @Test
+    fun `copied enrollment is not valid for a different Android profile`() {
+        val original = DeviceRegistrationManager.deriveDeviceKey("0123456789abcdef")
+        val clone = DeviceRegistrationManager.deriveDeviceKey("fedcba9876543210")
+
+        assertTrue(DeviceRegistrationManager.matchesEnrollment(original, original))
+        assertTrue(DeviceRegistrationManager.matchesEnrollment(null, original))
+        assertFalse(DeviceRegistrationManager.matchesEnrollment(original, clone))
+        assertFalse(DeviceRegistrationManager.matchesEnrollment(original, null))
+    }
+
+    @Test
+    fun `an intermediary error cannot set an administrator restriction`() {
+        val error = JSONObject().put("error", "forbidden")
+        assertEquals(RemoteAccessState.UNKNOWN, DeviceRegistrationManager.classifyAccessState(403, error))
+        assertEquals(RemoteAccessState.UNKNOWN, DeviceRegistrationManager.classifyAccessState(403, null))
+        assertEquals(RemoteAccessState.UNKNOWN, DeviceRegistrationManager.classifyAccessState(426, error))
+    }
+
+    @Test
     fun `blocked state does not depend on administrator reason text`() {
         val response = JSONObject()
             .put("blocked", true)

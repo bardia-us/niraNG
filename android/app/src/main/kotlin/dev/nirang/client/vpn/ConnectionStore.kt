@@ -16,6 +16,7 @@ internal data class ConnectionSnapshot(
     val aetherEndpoint: String? = null,
     val aetherInnerEndpoint: String? = null,
     val aetherStage: String? = null,
+    val trafficBlocked: Boolean = false,
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "state" to state.wireValue,
@@ -25,6 +26,7 @@ internal data class ConnectionSnapshot(
         "publicCountry" to publicCountry,
         "publicCity" to publicCity,
         "publicIpChecked" to publicIpChecked,
+        "trafficBlocked" to trafficBlocked,
         "error" to error,
         "aetherStage" to aetherStage,
         "aetherEndpoint" to aetherEndpoint,
@@ -43,16 +45,20 @@ object ConnectionStore {
     private var publicCity: String? = null
     private var publicIpChecked = false
     private var error: String? = null
+    private var trafficBlocked = false
     private var aetherStage: String? = null
     private var aetherEndpoint: String? = null
     private var aetherInnerEndpoint: String? = null
 
-    fun transition(next: ConnectionState, id: String? = serverId, name: String? = serverName, message: String? = null) {
+    fun transition(next: ConnectionState, id: String? = serverId, name: String? = serverName, message: String? = null,
+        trafficBlocked: Boolean = false,
+    ) {
         synchronized(lock) {
             state = next
             serverId = id
             serverName = name
             error = message?.take(240)
+            this.trafficBlocked = trafficBlocked
             if (
                 next in setOf(
                     ConnectionState.PREPARING,
@@ -143,6 +149,7 @@ object ConnectionStore {
             aetherEndpoint,
             aetherInnerEndpoint,
             aetherStage,
+            trafficBlocked,
         )
     }
 

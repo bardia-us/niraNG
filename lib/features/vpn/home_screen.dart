@@ -333,12 +333,13 @@ class _ConnectionAction extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         LiquidConnectButton(
-          onPressed: connection.isConnected || canCancel
+          onPressed:
+              connection.isConnected || connection.trafficBlocked || canCancel
               ? () => _perform(context, controller.disconnect)
               : connection.canConnect
               ? () => _perform(context, controller.connect)
               : null,
-          icon: connection.isConnected
+          icon: connection.isConnected || connection.trafficBlocked
               ? const Icon(Icons.stop_rounded, size: 18)
               : connection.isBusy
               ? const SizedBox.square(
@@ -347,7 +348,7 @@ class _ConnectionAction extends StatelessWidget {
                 )
               : const Icon(Icons.play_arrow_rounded, size: 19),
           label: context.s(
-            connection.isConnected
+            connection.isConnected || connection.trafficBlocked
                 ? 'disconnect'
                 : canCancel
                 ? 'cancel'
@@ -356,6 +357,14 @@ class _ConnectionAction extends StatelessWidget {
                 : 'connect',
           ),
         ),
+        if (connection.trafficBlocked)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
+              context.s('killSwitchBlocking'),
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
         AnimatedSwitcher(
           duration: Duration(milliseconds: reduceMotion ? 0 : 360),
           reverseDuration: Duration(milliseconds: reduceMotion ? 0 : 300),
