@@ -17,6 +17,7 @@ class AetherOptions private constructor(
     val outerEndpoint: String?,
     val innerEndpoint: String?,
     val fingerprint: String,
+    private val configuredMasqueSni: String,
     val keepalive: Int,
     val dns: String,
     val startupTimeoutSeconds: Int,
@@ -39,6 +40,13 @@ class AetherOptions private constructor(
 
     val overMasque: Boolean get() = mode !in setOf("wireguard", "warp-in-warp")
 
+    val masqueSni: String?
+        get() = configuredMasqueSni.takeIf { overMasque && psiphon != "only" }
+
+    // Cold latency probes may have to register an identity before verifying the path.
+    val coldProbeTimeoutSeconds: Long
+        get() = (if (identityFiles.isEmpty()) 1L else 2L) * startupTimeoutSeconds + 15L
+
     fun outputPort(socksPort: Int, psiphonPort: Int): Int = if (psiphon == "chain") psiphonPort else socksPort
 
     fun arguments(privateDirectory: File, socksPort: Int, psiphonPort: Int, upstreamPort: Int,
@@ -58,6 +66,7 @@ class AetherOptions private constructor(
             if (psiphonRegion != "auto") addAll(listOf("--psiphon-region", psiphonRegion))
             if (upstreamPort != 0) addAll(listOf("--upstream", "socks5://127.0.0.1:$upstreamPort"))
             if (overMasque && carrier == "h2") add("--h2")
+            masqueSni?.let { addAll(listOf("--masque-sni", it)) }
             if (overMasque) addAll(AetherFingerprints.profiles.getValue(fingerprint))
             if (mode in setOf("warp-in-warp", "masque-in-masque")) {
                 val prefix = if (mode == "warp-in-warp") "--wiw" else "--mim"
@@ -82,7 +91,9 @@ class AetherOptions private constructor(
     }
 
     companion object {
-        private val KEYS = setOf("mode", "psiphon", "psiphonMode", "psiphonRegion", "scan", "carrier", "ipFamily", "endpoint", "keepalive", "dns", "startupTimeoutSeconds", "outerEndpoint", "innerEndpoint", "fingerprint", "endpointHistory")
+        private const val DEFAULT_MASQUE_SNI = "chatgpt.com"
+        private val domainLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+        private val KEYS = setOf("mode", "psiphon", "psiphonMode", "psiphonRegion", "scan", "carrier", "ipFamily", "endpoint", "keepalive", "dns", "startupTimeoutSeconds", "outerEndpoint", "innerEndpoint", "fingerprint", "masqueSni", "endpointHistory")
 
         fun parse(text: String): AetherOptions {
             require(text.toByteArray(Charsets.UTF_8).size <= 8192) { "Aether settings are too large" }
@@ -115,6 +126,12 @@ class AetherOptions private constructor(
             if (mode in setOf("warp-in-warp","masque-in-masque") && outer != null && inner != null) require(outer.substringBeforeLast(':') != inner.substringBeforeLast(':')) { "Hop endpoints must differ" }
             val fingerprint=choice("fingerprint","native",AetherFingerprints.profiles.keys)
             require(mode !in setOf("wireguard","warp-in-warp") || fingerprint == "native") { "TLS fingerprint requires MASQUE" }
+            val masqueHost = string("masqueSni", "").trim().ifEmpty { DEFAULT_MASQUE_SNI }.removeSuffix(".")
+            val labels = masqueHost.split('.')
+            require(masqueHost.length <= 253 && labels.size >= 2 &&
+                labels.all(domainLabel::matches) && labels.last().any { it in 'a'..'z' || it in 'A'..'Z' }) {
+                "MASQUE SNI must be a domain name"
+            }
             if (json.has("endpointHistory")) {
                 val history=json.get("endpointHistory") as? JSONObject ?: error("Invalid endpoint history")
                 require(history.length() <= 5)
@@ -129,7 +146,7 @@ class AetherOptions private constructor(
             return AetherOptions(mode, psiphon, choice("psiphonMode", "auto", setOf("auto", "cdn", "direct")),
                 choice("psiphonRegion", "auto", PsiphonRegions.codes),
                 choice("scan", "balanced", setOf("turbo", "balanced", "stealth", "ironclad")), carrier,
-                choice("ipFamily", "v4", setOf("v4", "v6", "both")), endpoint, outer, inner, fingerprint,
+                choice("ipFamily", "v4", setOf("v4", "v6", "both")), endpoint, outer, inner, fingerprint, masqueHost.lowercase(),
                 integer("keepalive", 5, 5..120), choice("dns", "1.1.1.1", setOf("1.1.1.1", "1.0.0.1")),
                 integer("startupTimeoutSeconds", 180, 30..300))
         }

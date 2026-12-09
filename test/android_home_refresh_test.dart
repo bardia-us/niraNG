@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -141,17 +142,62 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final bar = find.byType(LinearProgressIndicator);
-    expect(tester.widget<LinearProgressIndicator>(bar).value, .8125);
+    final bar = find.byWidgetPredicate(
+      (widget) => widget is Semantics && widget.properties.value == '81%',
+    );
+    final capsule = find.descendant(
+      of: bar,
+      matching: find.byType(CustomPaint),
+    );
+    final width = tester.getSize(capsule).width;
+    final track = RRect.fromLTRBR(0, 0, width, 6, const Radius.circular(3));
+    final consumedWidth =
+        ((width - 6) + math.pi * 1.5) * .8125 + 6 - math.pi * 1.5;
+    final consumed = RRect.fromLTRBR(
+      0,
+      0,
+      consumedWidth,
+      6,
+      const Radius.circular(3),
+    );
+    expect(
+      capsule,
+      paints
+        ..rrect(rrect: track)
+        ..rrect(rrect: consumed),
+    );
     await tester.tap(bar);
     await tester.pump();
-    expect(tester.widget<LinearProgressIndicator>(bar).value, 0);
+    expect(
+      capsule,
+      isNot(
+        paints
+          ..rrect(rrect: track)
+          ..rrect(),
+      ),
+    );
     await tester.pump(const Duration(milliseconds: 250));
-    final current = tester.widget<LinearProgressIndicator>(bar).value!;
-    expect(current, greaterThan(0));
-    expect(current, lessThan(.8125));
+    expect(
+      capsule,
+      paints
+        ..rrect(rrect: track)
+        ..rrect(),
+    );
+    expect(
+      capsule,
+      isNot(
+        paints
+          ..rrect(rrect: track)
+          ..rrect(rrect: consumed),
+      ),
+    );
     await tester.pumpAndSettle();
-    expect(tester.widget<LinearProgressIndicator>(bar).value, .8125);
+    expect(
+      capsule,
+      paints
+        ..rrect(rrect: track)
+        ..rrect(rrect: consumed),
+    );
     expect(tester.takeException(), isNull);
   });
 

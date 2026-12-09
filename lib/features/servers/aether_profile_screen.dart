@@ -27,6 +27,10 @@ class AetherProfileScreen extends StatefulWidget {
 }
 
 class _AetherProfileScreenState extends State<AetherProfileScreen> {
+  static const _defaultMasqueSni = 'chatgpt.com';
+  static final _domainLabel = RegExp(
+    r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
+  );
   final _form = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _endpoint = TextEditingController();
@@ -41,6 +45,7 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
     'psiphonMode': 'auto',
     'psiphonRegion': 'auto',
     'fingerprint': 'native',
+    'masqueSni': _defaultMasqueSni,
     'endpointHistory': <String, dynamic>{},
   };
   bool _loading = false;
@@ -71,6 +76,7 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
 
   bool get _rawWireguard =>
       const {'wireguard', 'warp-in-warp'}.contains(_values['mode']);
+  bool get _usesMasque => !_rawWireguard && _values['psiphon'] != 'only';
   bool get _nested => const {
     'wireguard-over-masque',
     'warp-in-warp',
@@ -84,12 +90,13 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
         'innerEndpoint': _nested ? _innerEndpoint.text.trim() : '',
       }..removeWhere(
         (key, value) =>
-            const {
-              'endpoint',
-              'outerEndpoint',
-              'innerEndpoint',
-            }.contains(key) &&
-            value == '',
+            (key == 'masqueSni' && !_usesMasque) ||
+            (const {
+                  'endpoint',
+                  'outerEndpoint',
+                  'innerEndpoint',
+                }.contains(key) &&
+                value == ''),
       );
 
   void _changeOption(String key, String selected) {
@@ -489,6 +496,20 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
       'Enter an IP:port or [IPv6]:port.',
       'IP:port یا [IPv6]:port وارد کن.',
     );
+  }
+
+  String? _validateMasqueSni(String? value) {
+    final raw = value?.trim() ?? '';
+    if (raw.isEmpty) return null;
+    final host = raw.endsWith('.') ? raw.substring(0, raw.length - 1) : raw;
+    final labels = host.split('.');
+    if (host.length <= 253 &&
+        labels.length >= 2 &&
+        labels.every(_domainLabel.hasMatch) &&
+        RegExp(r'[A-Za-z]').hasMatch(labels.last)) {
+      return null;
+    }
+    return _t('Enter a domain name.', 'فقط نام دامنه را وارد کن.');
   }
 
   Future<void> _choose(
@@ -930,6 +951,28 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
                     },
                     enabled: !_rawWireguard,
                   ),
+                  if (_usesMasque)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: TextFormField(
+                        key: const ValueKey('aether-masque-sni'),
+                        initialValue: _values['masqueSni'] as String,
+                        enabled: !_readOnly && !_busy,
+                        textDirection: TextDirection.ltr,
+                        keyboardType: TextInputType.url,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        decoration: InputDecoration(
+                          labelText: _t('MASQUE SNI', 'نام میزبان MASQUE'),
+                          hintText: _defaultMasqueSni,
+                        ),
+                        validator: _validateMasqueSni,
+                        onChanged: (value) => setState(
+                          () => _changeOption('masqueSni', value.trim()),
+                        ),
+                        onFieldSubmitted: (_) => unawaited(_loadSuggestion()),
+                      ),
+                    ),
                   if (_rawWireguard)
                     Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 16),

@@ -1,5 +1,7 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+
 import '../update_checker.dart';
 import 'glass_dialog.dart';
 import 'release_notes_markdown.dart';
@@ -10,27 +12,34 @@ import 'release_notes_markdown.dart';
 class WhatsNewDialog extends StatefulWidget {
   const WhatsNewDialog({
     required this.persian,
-    required this.loadNotes,
+    required Future<BilingualReleaseNotes> Function() loadNotes,
     super.key,
-  });
+  }) : loadNotes = loadNotes,
+       initialNotes = null;
+  const WhatsNewDialog.ready({
+    required this.persian,
+    required BilingualReleaseNotes notes,
+    super.key,
+  }) : initialNotes = notes,
+       loadNotes = null;
   final bool persian;
-  final Future<BilingualReleaseNotes> Function() loadNotes;
+  final Future<BilingualReleaseNotes> Function()? loadNotes;
+  final BilingualReleaseNotes? initialNotes;
   @override
   State<WhatsNewDialog> createState() => _WhatsNewDialogState();
 }
 
 class _WhatsNewDialogState extends State<WhatsNewDialog> {
-  late Future<BilingualReleaseNotes> _notes;
+  Future<BilingualReleaseNotes>? _notes;
   @override
   void initState() {
     super.initState();
-    _load();
+    if (widget.loadNotes != null) _load();
   }
 
   void _load() {
-    _notes = Future<BilingualReleaseNotes>.sync(
-      widget.loadNotes,
-    ).timeout(const Duration(seconds: 10));
+    _notes = Future<BilingualReleaseNotes>.sync(widget.loadNotes!)
+        .timeout(const Duration(seconds: 10));
   }
 
   String _t(String english, String persian) =>
@@ -39,8 +48,9 @@ class _WhatsNewDialogState extends State<WhatsNewDialog> {
   @override
   Widget build(BuildContext context) => FutureBuilder<BilingualReleaseNotes>(
     future: _notes,
+    initialData: widget.initialNotes,
     builder: (context, snapshot) {
-      final loading = snapshot.connectionState != ConnectionState.done;
+      final loading = snapshot.connectionState == ConnectionState.waiting;
       final body =
           snapshot.data?.forLanguage(widget.persian ? 'fa' : 'en').trim() ?? '';
       final ready = !loading && !snapshot.hasError && body.isNotEmpty;
@@ -78,7 +88,7 @@ class _WhatsNewDialogState extends State<WhatsNewDialog> {
             onPressed: () => Navigator.pop(context, false),
             child: Text(_t('Close', 'بستن')),
           ),
-          if (!loading && !ready)
+          if (!loading && !ready && widget.loadNotes != null)
             TextButton(
               onPressed: () => setState(_load),
               child: Text(_t('Retry', 'تلاش دوباره')),

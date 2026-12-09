@@ -35,7 +35,7 @@ internal object AetherEndpointMemory {
     }.getOrNull() }
 
     private fun key(o:AetherOptions,n:EndpointNetwork):String = MessageDigest.getInstance("SHA-256")
-        .digest(listOf(n.bucket,o.mode,o.carrier,o.ipFamily,o.fingerprint,o.psiphon,o.psiphonMode,o.psiphonRegion).joinToString("|").toByteArray())
+        .digest(listOfNotNull(n.bucket,o.mode,o.carrier,o.ipFamily,o.fingerprint,o.psiphon,o.psiphonMode,o.psiphonRegion,o.masqueSni).joinToString("|").toByteArray())
         .joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun file(context:Context)=File(context.noBackupFilesDir,"aether-endpoint-history.enc")
     private fun read(context:Context):JSONObject {

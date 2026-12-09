@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,7 +11,6 @@ import 'package:nirang/core/theme/app_theme.dart';
 import 'package:nirang/core/widgets/glass_surface.dart';
 import 'package:nirang/core/widgets/glass_dialog.dart';
 import 'package:nirang/core/widgets/choice_dialog_options.dart';
-import 'package:nirang/core/widgets/clay_surface.dart';
 import 'package:nirang/core/widgets/status_toast.dart';
 import 'package:nirang/core/widgets/liquid_controls.dart';
 import 'package:nirang/core/widgets/live_liquid_glass.dart';
@@ -52,23 +53,95 @@ void main() {
   ) async {
     await tester.pumpWidget(mount(const AppShell(), theme: AppTheme.light));
     await tester.pumpAndSettle();
-    final dock = find
-        .ancestor(
-          of: find.byType(NavigationBar),
-          matching: find.byType(FrostedSurface),
-        )
-        .first;
-    final surface = tester.widget<FrostedSurface>(dock);
+    final dock = find.byKey(const ValueKey('navigation-glass-dock'));
+    final backdrop = find.byKey(const ValueKey('navigation-dock-backdrop'));
+    final surface = tester.widget<FrostedSurface>(backdrop);
+    final restingRail = tester.getRect(backdrop);
     final tint = tester
         .widget<ColoredBox>(
-          find.descendant(of: dock, matching: find.byType(ColoredBox)).first,
+          find
+              .descendant(of: backdrop, matching: find.byType(ColoredBox))
+              .first,
         )
         .color;
     expect(tint.a, lessThan(.7));
-    expect(
-      find.descendant(of: dock, matching: find.byType(BackdropFilter)),
-      findsOneWidget,
+    final filters = find.descendant(
+      of: dock,
+      matching: find.byType(BackdropFilter),
     );
+    expect(tester.widgetList<BackdropFilter>(filters).map((w) => w.filter), [
+      ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+    ]);
+    final lens = find.byKey(const ValueKey('navigation-glass-lens'));
+    final restingWidth = tester.getSize(lens).width;
+    final press = await tester.startGesture(tester.getCenter(lens));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 130));
+    final layers = tester.widget<Stack>(dock).children;
+    expect(
+      layers.indexWhere(
+        (layer) => layer.key == const ValueKey('navigation-lens-position'),
+      ),
+      greaterThan(
+        layers.indexWhere(
+          (layer) => layer.key == const ValueKey('navigation-dock-controls'),
+        ),
+      ),
+      reason: 'Sample the single real tab row in the raised optical pass.',
+    );
+    expect(layers[0], isA<Positioned>());
+    final raisedRail = tester.getRect(backdrop);
+    expect(raisedRail.width, greaterThan(restingRail.width));
+    expect(raisedRail.height, greaterThan(restingRail.height));
+    final railClip = tester.widget<ClipPath>(
+      find.byKey(const ValueKey('navigation-dock-rail-clip')),
+    );
+    final railSize = tester.getSize(backdrop);
+    final railShape = railClip.clipper!.getClip(railSize);
+    final lensX = tester.getCenter(lens).dx - restingRail.left;
+    expect(railShape.contains(Offset(lensX, .5)), isFalse);
+    expect(railShape.contains(Offset(lensX, railSize.height - .5)), isFalse);
+    expect(railShape.contains(Offset(lensX, 2.5)), isTrue);
+    expect(railShape.contains(Offset(railSize.width / 2, .5)), isTrue);
+    expect(layers[2], isA<Positioned>());
+    Transform destination(int index) => tester.widget<Transform>(
+      find.byKey(ValueKey('navigation-dock-destination-$index')),
+    );
+    final underGlass = destination(0).transform;
+    expect(underGlass.entry(0, 0), closeTo(.83, .001));
+    expect(underGlass.entry(1, 1), underGlass.entry(0, 0));
+    expect(destination(1).transform.entry(0, 0), 1);
+    expect(destination(0).transformHitTests, isFalse);
+    final raised = tester.widget<GlassSurface>(
+      find.byKey(const ValueKey('navigation-glass-raised')),
+    );
+    expect(raised.opticalSettings!.pinchStrength, lessThan(0));
+    final capsule = raised.shape! as glass.LiquidRoundedRectangle;
+    final lensSize = tester.getSize(lens);
+    expect(lensSize.width, greaterThan(restingWidth));
+    expect(capsule.borderRadius, closeTo(lensSize.height / 2, .001));
+    expect(
+      capsule
+          .getOuterPath(Offset.zero & lensSize)
+          .contains(Offset(lensSize.width * .38, 1)),
+      isTrue,
+    );
+    expect(raised.opticalSettings!.chromaticAberration, lessThan(.1));
+    expect(raised.opticalSettings!.effectiveBlur, 0);
+    expect(raised.opticalSettings!.whitenStrength, 0);
+    expect(raised.clipExpansion, const EdgeInsets.all(6));
+    expect(raised.child, same(tester.widget(lens)));
+    expect(tester.getSize(lens).height, greaterThan(raisedRail.height));
+    expect(tester.widgetList<BackdropFilter>(filters).map((w) => w.filter), [
+      ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
+    ]);
+    final tintUnderLens =
+        tester.widget<BackdropFilter>(filters).child as ColoredBox;
+    expect(tintUnderLens.color.a, greaterThan(tint.a));
+    await press.up();
+    await tester.pumpAndSettle();
+    expect(destination(0).transform.entry(0, 0), 1);
+    expect(tester.getRect(backdrop), restingRail);
     expect(surface.radius, 36);
     expect(tester.takeException(), isNull);
   });
@@ -295,12 +368,7 @@ void main() {
           .widget<ColoredBox>(
             find
                 .descendant(
-                  of: find
-                      .ancestor(
-                        of: find.byType(NavigationBar),
-                        matching: find.byType(FrostedSurface),
-                      )
-                      .first,
+                  of: find.byKey(const ValueKey('navigation-dock-backdrop')),
                   matching: find.byType(ColoredBox),
                 )
                 .first,
@@ -319,48 +387,14 @@ void main() {
         nav.overlayColor?.resolve({WidgetState.hovered}),
         Colors.transparent,
       );
-      final clayDecoration =
-          tester
-                  .widget<DecoratedBox>(
-                    find
-                        .descendant(
-                          of: find.byType(ClayNavigationIcon).first,
-                          matching: find.byType(DecoratedBox),
-                        )
-                        .first,
-                  )
-                  .decoration
-              as BoxDecoration;
-      expect(clayDecoration.border, isNull);
-      final icon = tester.widget<Icon>(
-        find
-            .descendant(
-              of: find.byType(ClayNavigationIcon).first,
-              matching: find.byType(Icon),
-            )
-            .first,
-      );
-      expect(icon.size, 28);
       final serversIcon = find.byIcon(Icons.dns_outlined);
-      final start = tester.getCenter(serversIcon);
-      final gesture = await tester.startGesture(start);
-      await gesture.moveBy(const Offset(30, -12));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(
-        tester.getCenter(serversIcon).dx,
-        greaterThan(start.dx),
-        reason: 'The icon follows a bounded stretch, not only a tap scale',
-      );
-      await gesture.up();
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
-        0,
-      );
-      expect(tester.getCenter(serversIcon).dx, closeTo(start.dx, .1));
+      expect(tester.widget<Icon>(serversIcon).size, 28);
+      final lens = find.byKey(const ValueKey('navigation-glass-lens'));
+      expect(lens, findsOneWidget);
+      final homeCenter = tester.getCenter(lens).dx;
       await tester.tap(find.text('Servers').last);
       await tester.pumpAndSettle();
+      expect(tester.getCenter(lens).dx, greaterThan(homeCenter));
       expect(
         tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex,
         1,

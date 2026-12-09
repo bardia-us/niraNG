@@ -3,8 +3,7 @@ import java.util.Properties
 
 plugins {
     id("com.android.application")
-    id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // Apply Flutter after the Android Gradle plugin.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -42,10 +41,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
         applicationId = "dev.nirang.client"
         // You can update the following values to match your application needs.
@@ -70,7 +65,7 @@ android {
     }
 
     sourceSets {
-        getByName("test").resources.srcDir("src/main/assets")
+        getByName("test").resources.directories.add("src/main/assets")
     }
 
     packaging {
@@ -94,7 +89,14 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            proguardFiles("proguard-rules.pro")
         }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
     }
 }
 

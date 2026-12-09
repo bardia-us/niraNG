@@ -28,6 +28,7 @@ class GlassSurface extends ConsumerWidget {
     super.key,
     this.padding,
     this.radius = 16,
+    this.shape,
     this.blur = liquidBlur,
     this.darkBlur,
     this.saturation,
@@ -42,10 +43,13 @@ class GlassSurface extends ConsumerWidget {
     this.showShadow = true,
     this.messageSurface = false,
     this.backdropBlur,
+    this.fallbackTintAlpha,
     this.opticalSettings,
+    this.clipExpansion = EdgeInsets.zero,
     this.emphasized = false,
   });
   final Widget child;
+  final glass.LiquidShape? shape;
   final EdgeInsetsGeometry? padding;
   final double radius, blur, tintOpacityScale, visibility;
   final double lightBlurLimit, darkBlurLimit;
@@ -55,7 +59,9 @@ class GlassSurface extends ConsumerWidget {
 
   /// A local diffusion override for text-rich dialogs, not a tint/backer.
   final double? backdropBlur;
+  final double? fallbackTintAlpha;
   final glass.LiquidGlassSettings? opticalSettings;
+  final EdgeInsets clipExpansion;
   final bool emphasized;
 
   static glass.LiquidGlassSettings settingsFor(
@@ -128,26 +134,36 @@ class GlassSurface extends ConsumerWidget {
               visible == 1 &&
               (GlassMaterializeScope.maybeOf(context)?.glassProgress ?? 1) ==
                   1 &&
+              shape == null &&
               _SharedSurfaceScope.maybeOf(context)?.settings == settings;
           return glass.AdaptiveGlass(
             quality: glass.GlassQuality.premium,
             allowElevation: false,
+            clipExpansion: clipExpansion,
             useOwnLayer: !shared,
             settings: settings.copyWith(
               visibility: visible.clamp(.000001, 1.0),
             ),
-            shape: glass.LiquidRoundedRectangle(borderRadius: radius),
+            shape: shape ?? glass.LiquidRoundedRectangle(borderRadius: radius),
             child: foreground,
           );
         }
+        final outline = shape;
+        final fallback = FrostedSurface(
+          radius: outline == null ? radius : 0,
+          opaque: reduced,
+          sigma: backdropBlur ?? 12,
+          tintAlpha: fallbackTintAlpha,
+          child: content,
+        );
         return Opacity(
           opacity: fallbackVisibility,
-          child: FrostedSurface(
-            radius: radius,
-            opaque: reduced,
-            sigma: backdropBlur ?? 12,
-            child: content,
-          ),
+          child: outline == null
+              ? fallback
+              : ClipPath(
+                  clipper: ShapeBorderClipper(shape: outline),
+                  child: fallback,
+                ),
         );
       },
     );
@@ -219,8 +235,11 @@ class FrostedSurface extends ConsumerWidget {
     final base = emphasized && solid
         ? scheme.surfaceContainerLowest
         : scheme.surfaceContainerHigh;
+    final tint = base.withValues(
+      alpha: solid ? 1 : (tintAlpha ?? .76).clamp(0, 1),
+    );
     final content = ColoredBox(
-      color: base.withValues(alpha: solid ? 1 : (tintAlpha ?? .76).clamp(0, 1)),
+      color: tint,
       child: Material(type: MaterialType.transparency, child: child),
     );
     final surface = emphasized && solid
@@ -238,7 +257,7 @@ class FrostedSurface extends ConsumerWidget {
         : content;
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
-      child: solid
+      child: solid || sigma == 0
           ? surface
           : BackdropFilter(
               backdropGroupKey: backdropKey,

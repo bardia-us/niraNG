@@ -16,6 +16,15 @@ class AetherProfileSaveTest {
         )
     }
 
+    @Test fun `changing an active MASQUE hostname restarts once after save`() {
+        val fixture = Fixture().apply { payload = "{}" }
+        fixture.save(next = """{"masqueSni":" ChatGPT.com. "}""")
+        assertTrue(fixture.restarts.isEmpty())
+        val changed = """{"masqueSni":"alternative.example"}"""
+        fixture.save(next = changed)
+        assertEquals(listOf("local_aether_one" to changed), fixture.restarts)
+    }
+
     @Test fun `changed region persists before restarting real active profile and keeps result`() {
         val fixture = Fixture()
         assertEquals(listOf("same result"), fixture.save(next="""{"psiphon":"only","psiphonRegion":"JP"}"""))

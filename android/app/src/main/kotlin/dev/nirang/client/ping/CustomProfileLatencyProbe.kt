@@ -11,7 +11,6 @@ import dev.nirang.client.xray.XrayCore
 import io.nekohasekai.libbox.*
 import java.io.File
 import java.util.UUID
-import org.json.JSONObject
 
 /** Every cold probe owns its listeners/processes; it never starts or stops the active VPN. */
 internal object CustomProfileLatencyProbe {
@@ -72,8 +71,7 @@ internal object CustomProfileLatencyProbe {
 
     private fun aether(context: Context, payload: String, url: String, cancellation: ProbeCancellation): Long = PrivateProbePorts.reserve(2).use { ports ->
         withDirectory(context.noBackupFilesDir,"aether-probe") { directory ->
-        val config = JSONObject(payload).apply { put("startupTimeoutSeconds",minOf(optInt("startupTimeoutSeconds",180),45)) }.toString()
-        val options = AetherOptions.parse(config)
+        val options = AetherOptions.parse(payload)
         val session = AetherSession(context,socksPort=ports.ports[0],psiphonPort=ports.ports[1],
             onProgress={ cancellation.check() },storageDirectory=directory)
         val stop = closeOnce(session::stop)
@@ -82,7 +80,7 @@ internal object CustomProfileLatencyProbe {
             AetherIdentityStore(File(context.noBackupFilesDir,"aether")).copyRetained(options,directory)
             cancellation.check()
             ports.releaseForStart()
-            session.scan(config)
+            session.verify(payload)
             cancellation.check()
             SocksHttpLatencyProbe.measure(session.outputSocksPort,url,cancellation)
         } finally {

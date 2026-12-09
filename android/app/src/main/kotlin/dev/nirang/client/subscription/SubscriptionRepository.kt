@@ -175,8 +175,8 @@ class SubscriptionRepository internal constructor(
     }
 
     @Throws(IOException::class)
-    fun refresh(): SubscriptionSnapshot = synchronized(lock) {
-        ensureLoaded()
+    fun refresh(): SubscriptionSnapshot = synchronized(refreshLock) {
+        // Serialize refreshes without making cache readers wait for the network.
         val remote = fetchSubscription()
         val bytes = remote.bytes
         if (bytes.size > MAX_SUBSCRIPTION_BYTES) throw IOException("Subscription response is too large")
@@ -191,16 +191,23 @@ class SubscriptionRepository internal constructor(
         if (parseResult.servers.isEmpty()) {
             throw IOException("Subscription contains no usable servers; existing servers were preserved")
         }
-        val servers = SubscriptionSyncPolicy.resetLatency(
+        val remoteServers = SubscriptionSyncPolicy.resetLatency(
             SubscriptionSyncPolicy.reconcile(parseResult.servers),
-        ) + localRecords()
+        )
         if (!parseResult.stats.complete) {
             log(true, "Subscription contained skipped entries; usable remote profiles replaced the cache")
         }
 
+        val usage = SubscriptionParser.parseUsage(remote.usageHeader)
+        synchronized(lock) { commitRefresh(remoteServers, usage) }
+    }
+
+    private fun commitRefresh(remoteServers: List<ServerRecord>, usage: SubscriptionUsage): SubscriptionSnapshot {
+        ensureLoaded()
+        val servers = remoteServers + localRecords()
         val updated = SubscriptionSnapshot(
             servers = servers,
-            usage = SubscriptionParser.parseUsage(remote.usageHeader),
+            usage = usage,
             lastUpdatedEpochMillis = System.currentTimeMillis(),
         )
         // One durable cache commit both publishes the source profiles and
@@ -222,7 +229,7 @@ class SubscriptionRepository internal constructor(
         val retainedLocalHidden=hiddenIds().filter { hidden -> servers.any { it.id == hidden && it.origin == "local" } }.toSet()
         prefs.edit().putStringSet(HIDDEN_SERVER_IDS,retainedLocalHidden).apply()
         ensureVisibleSelection(retainedLocalHidden)
-        updated
+        return updated
     }
 
     private fun loadFromDisk(): SubscriptionSnapshot {
@@ -323,6 +330,7 @@ class SubscriptionRepository internal constructor(
         private const val SERVER_ORDER = "serverOrder"
         private const val SERVER_ORDER_MANUAL = "serverOrderManual"
         private const val MAX_SUBSCRIPTION_BYTES = 4 * 1024 * 1024
+        private val refreshLock = Any()
         private val lock = Any()
         private var commitGeneration = 0L
     }

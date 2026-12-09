@@ -11,6 +11,7 @@ Future<T?> showNirangDialog<T>({
   required WidgetBuilder builder,
   bool barrierDismissible = true,
   Color barrierColor = Colors.transparent,
+  bool animate = true,
   VoidCallback? onShown,
 }) {
   final decorative = DecorativeGlassScope.of(context);
@@ -19,7 +20,7 @@ Future<T?> showNirangDialog<T>({
     barrierDismissible: barrierDismissible,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: barrierColor,
-    transitionDuration: MediaQuery.disableAnimationsOf(context)
+    transitionDuration: !animate || MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 280),
     pageBuilder: (dialogContext, _, _) => MenuActivityScope(
@@ -29,12 +30,14 @@ Future<T?> showNirangDialog<T>({
       ),
     ),
     transitionBuilder: (context, animation, secondaryAnimation, child) =>
-        glass.GlassMaterializeTransition(
-          animation: animation,
-          scaleFrom: MediaQuery.disableAnimationsOf(context) ? 1 : 1.04,
-          contentSigma: MediaQuery.disableAnimationsOf(context) ? 0 : 2.5,
-          child: child,
-        ),
+        !animate
+        ? child
+        : glass.GlassMaterializeTransition(
+            animation: animation,
+            scaleFrom: MediaQuery.disableAnimationsOf(context) ? 1 : 1.04,
+            contentSigma: MediaQuery.disableAnimationsOf(context) ? 0 : 2.5,
+            child: child,
+          ),
   );
 }
 
@@ -233,9 +236,8 @@ class NirangAlertDialog extends StatelessWidget {
                     child: Theme(
                       data: theme.copyWith(
                         filledButtonTheme: FilledButtonThemeData(
-                          style: _actionStyle(
-                            theme,
-                          ).merge(theme.filledButtonTheme.style),
+                          style: _actionStyle(theme)
+                              .merge(theme.filledButtonTheme.style),
                         ),
                       ),
                       child: OverflowBar(

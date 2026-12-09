@@ -173,10 +173,10 @@ void main() {
     // extra optical layer or divider.
     final nav = find.byType(NavigationBar);
     expect(tester.getBottomLeft(nav).dy, 570);
-    final material = tester.widget<FrostedSurface>(
-      find.ancestor(of: nav, matching: find.byType(FrostedSurface)).first,
-    );
+    final backdrop = find.byKey(const ValueKey('navigation-dock-backdrop'));
+    final material = tester.widget<FrostedSurface>(backdrop);
     expect(material.radius, 36);
+    expect(tester.getBottomLeft(backdrop).dy, 570);
     expect(
       find.descendant(of: nav, matching: find.byType(BackdropFilter)),
       findsNothing,

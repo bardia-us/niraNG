@@ -120,6 +120,7 @@ class GitHubUpdateChecker {
       '1.2.4',
       '1.2.5',
       '1.2.6',
+      '1.2.7',
       '1.3.0',
       '1.3.1',
     }.contains(version)) {

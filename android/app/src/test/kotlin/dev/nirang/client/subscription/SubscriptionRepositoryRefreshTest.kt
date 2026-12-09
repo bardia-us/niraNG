@@ -4,6 +4,9 @@ import dev.nirang.client.registration.RemoteSubscription
 import dev.nirang.client.settings.MemoryPreferences
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -11,6 +14,39 @@ import org.junit.rules.TemporaryFolder
 
 class SubscriptionRepositoryRefreshTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    @Test
+    fun `startup can read cached servers while a refresh waits for the network`() {
+        val fixture = Fixture(temporary.newFolder())
+        val id = fixture.repository().refresh().servers.single().id
+        val networkStarted = CountDownLatch(1)
+        val releaseNetwork = CountDownLatch(1)
+        val worker = fixture.repository(beforeFetch = {
+            networkStarted.countDown()
+            check(releaseNetwork.await(10, TimeUnit.SECONDS))
+            throw IOException("Synthetic offline timeout")
+        })
+        val threads = Executors.newFixedThreadPool(2)
+        try {
+            val refresh = threads.submit {
+                assertThrows(IOException::class.java) { worker.refresh() }
+            }
+            assertTrue(networkStarted.await(5, TimeUnit.SECONDS))
+            val reopened = fixture.repository()
+            val cached = threads.submit<String> {
+                assertEquals(id, reopened.snapshot().servers.single().id)
+                assertEquals(1, reopened.safeServers().size)
+                reopened.server(id)!!.id
+            }
+            assertEquals(id, cached.get(2, TimeUnit.SECONDS))
+            releaseNetwork.countDown()
+            refresh.get(5, TimeUnit.SECONDS)
+            assertEquals(id, reopened.selectedServer()!!.id)
+        } finally {
+            releaseNetwork.countDown()
+            threads.shutdownNow()
+        }
+    }
 
     @Test
     fun `source refresh and restart preserve local Aether identity edits and hidden state`() {
@@ -195,10 +231,11 @@ class SubscriptionRepositoryRefreshTest {
         var failure: String? = null
         var reads = 0
 
-        fun repository(localAether: Boolean = false) = SubscriptionRepository(
+        fun repository(localAether: Boolean = false, beforeFetch: () -> Unit = {}) = SubscriptionRepository(
             prefs = preferences,
             cacheDirectory = directory,
             fetchSubscription = {
+                beforeFetch()
                 if (failure == "fetch") throw IOException("Synthetic fetch failure")
                 val source = if (failure == "parse") "no usable server" else SOURCE
                 RemoteSubscription(source.toByteArray(), "upload=1; download=2; total=100")

@@ -61,6 +61,7 @@ class NirangBridge(
     // A startup API timeout must not queue local settings/server operations
     // behind an unavailable network.
     private val accessExecutor = Executors.newSingleThreadExecutor()
+    private val subscriptionExecutor = Executors.newSingleThreadExecutor()
     private val aetherExecutor = Executors.newSingleThreadExecutor()
     private val feedbackExecutor = Executors.newSingleThreadExecutor()
     private val feedbackSending = AtomicBoolean(false)
@@ -312,6 +313,7 @@ class NirangBridge(
         pingManager.close()
         executor.shutdownNow()
         accessExecutor.shutdownNow()
+        subscriptionExecutor.shutdownNow()
         aetherPreparations.cancel(AsyncNativeStop::execute)
         aetherExecutor.shutdownNow()
         diagnostics.getAndSet(null)?.cancel()
@@ -427,7 +429,7 @@ class NirangBridge(
     }
 
     private fun refreshSubscription(result: MethodChannel.Result) {
-        executor.execute {
+        subscriptionExecutor.execute {
             try {
                 val snapshot = repository.refresh()
                 SafeLog.info(activity, "Subscription updated")
@@ -568,7 +570,7 @@ class NirangBridge(
             try {
                 check(DeviceRegistrationManager.hasConsent(activity) && !DeviceRegistrationManager.isLocallyBlocked(activity)) { "Device access is required" }
                 val values=requireNotNull(call.argument<Map<String,Any?>>("values"))
-                val config=org.json.JSONObject(values).apply { put("startupTimeoutSeconds",90) }.toString()
+                val config=org.json.JSONObject(values).toString()
                 val options=dev.nirang.client.cores.aether.AetherOptions.parse(config)
                 check(options.psiphon != "only") { "Psiphon-only has no WARP endpoint" }
                 directory=java.nio.file.Files.createTempDirectory(activity.noBackupFilesDir.toPath(),"aether-draft-").toFile()

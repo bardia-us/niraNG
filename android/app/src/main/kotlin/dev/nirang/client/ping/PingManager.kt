@@ -2,6 +2,7 @@ package dev.nirang.client.ping
 
 import android.content.Context
 import dev.nirang.client.bridge.NativeEvents
+import dev.nirang.client.cores.aether.AetherOptions
 import dev.nirang.client.logs.SafeLog
 import dev.nirang.client.model.ServerEligibility
 import dev.nirang.client.settings.NativeSettings
@@ -9,9 +10,11 @@ import dev.nirang.client.subscription.SubscriptionRepository
 import dev.nirang.client.xray.XrayConfigBuilder
 import dev.nirang.client.xray.XrayCore
 import java.util.concurrent.Executors
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Future
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 class PingManager(
@@ -126,7 +129,13 @@ class PingManager(
             val active = dev.nirang.client.vpn.NirangVpnService.diagnosticTarget()
                 ?.takeIf { it.first == serverId && it.second.engine == "aether" }
                 ?.second
-            val delay = runCatching {
+            val isAether = server.customProfile?.engine == "aether"
+            val result = runCatching {
+                val timeout = when {
+                    active != null -> AETHER_ACTIVE_TIMEOUT_SECONDS
+                    isAether -> AetherOptions.parse(requireNotNull(server.customProfile).payload).coldProbeTimeoutSeconds
+                    else -> PING_TIMEOUT_SECONDS
+                }
                 val cancellation = ProbeCancellation(dev.nirang.client.vpn.AsyncNativeStop::execute)
                 val started = java.util.concurrent.CountDownLatch(if(server.customProfile != null && active == null) 1 else 0)
                 val probe = probeExecutor.submit<Long> {
@@ -147,18 +156,27 @@ class PingManager(
                     // Waiting for the global native memory budget is queue time,
                     // not a failed network measurement. Cancellation interrupts this wait.
                     started.await()
-                    probe.get(if(server.customProfile?.engine == "aether") AETHER_TIMEOUT_SECONDS else PING_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    probe.get(timeout, TimeUnit.SECONDS)
                 } finally {
                     cancellation.cancel()
                     if (!probe.isDone) probe.cancel(true)
                 }
-            }.getOrDefault(-1L)
+            }
+            val delay = result.getOrDefault(-1L)
             if (generation.get() != expectedGeneration || Thread.currentThread().isInterrupted) return
             if (active != null && !active.diagnosticCurrent()) {
                 lifecycle.finish(serverId)
                 return
             }
-            val status = if (delay >= 0) "success" else "timeout"
+            val error = result.exceptionOrNull().let { if (it is ExecutionException) it.cause else it }
+            val status = when {
+                delay >= 0 -> "success"
+                isAether && error != null && error !is TimeoutException && error !is java.net.SocketTimeoutException -> "failed"
+                else -> "timeout"
+            }
+            if (isAether && error != null) {
+                SafeLog.warning(context, "Aether latency probe ended with $status (${error.javaClass.simpleName})")
+            }
             repository.updatePing(serverId, delay.takeIf { it >= 0 }, status)
             emit(serverId, delay.takeIf { it >= 0 }, status, expectedGeneration)
             lifecycle.finish(serverId)
@@ -208,7 +226,7 @@ class PingManager(
     companion object {
         private const val MAX_CONCURRENCY = 32
         private const val PING_TIMEOUT_SECONDS = 5L
-        private const val AETHER_TIMEOUT_SECONDS = 45L
+        private const val AETHER_ACTIVE_TIMEOUT_SECONDS = 45L
         private const val TEST_URL = "https://www.google.com/generate_204"
     }
 }

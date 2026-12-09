@@ -708,6 +708,13 @@ class LiquidGlassSettings {
   /// Configure from outside via the hosting widget's `indicatorPinchStrength`.
   final double pinchStrength;
 
+  /// Uses the navigation dock's clear optical profile.
+  /// Negative values select this mode in the existing shader uniform.
+  LiquidGlassSettings withDockOptics(double strength) {
+    assert(strength > 0);
+    return copyWithPinch(-strength);
+  }
+
   /// Returns a copy of these settings with [pinchStrength] set to [value].
   ///
   /// **Internal use only** — called exclusively by [AnimatedGlassIndicator]

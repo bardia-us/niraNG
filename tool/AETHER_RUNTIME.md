@@ -70,14 +70,20 @@ traffic, and keeps the proxy until its caller stops it in `finally`. It ignores
 the saved endpoint for that run. Session readiness requires end-to-end HTTPS
 through the output SOCKS port; bare listener or handshake readiness is insufficient.
 WARP-only paths additionally require `warp=on` in Cloudflare's authenticated trace.
+Cold latency checks use the same path verification with the saved endpoint,
+then measure HTTPS latency. Their time limit accounts for identity registration
+and path setup as well as the latency request.
 
 Progress values are closed app strings: `registering`, `finding_endpoint`, `ready`.
 Native output is drained without logging credential/device/endpoint details.
 Stop invalidates generation ownership and terminates marked native descendants,
 including Psiphon. No shell is used for runtime process arguments.
 
+The optional `masqueSni` field defaults to `chatgpt.com` and applies only when
+the connection includes MASQUE. The core retains TLS peer verification.
+
 Typed keys: mode, psiphon, psiphonMode, psiphonRegion, scan, carrier, ipFamily,
-endpoint, keepalive, dns, startupTimeoutSeconds. Exact values/ranges live in
+endpoint, keepalive, dns, masqueSni, startupTimeoutSeconds. Exact values/ranges live in
 `AetherOptions.kt`; unknown keys fail. No MTU flag is exposed because the pinned
 upstream CLI has no such option. Android 10/API29 is required for this runtime;
 the application's minimum SDK can remain unchanged.

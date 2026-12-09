@@ -5,6 +5,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AetherOptionsTest {
+    @Test fun `MASQUE server name reaches normal and scan launches with TLS verification`() {
+        for (rescan in listOf(false, true)) {
+            for (carrier in listOf("h2", "h3")) {
+                for (value in listOf("", " Alternative.Example. ")) {
+                    val args = AetherOptions.parse("""{"carrier":"$carrier","masqueSni":"$value","scan":"turbo"}""")
+                        .arguments(File("private"), 10819, 10821, 0, rescan = rescan)
+                    assertEquals(if (value.isBlank()) "chatgpt.com" else "alternative.example", args[args.indexOf("--masque-sni") + 1])
+                    assertEquals("turbo", args[args.indexOf("--scan") + 1])
+                    assertTrue("--tls-verify" in args)
+                }
+            }
+        }
+        assertEquals("chatgpt.com", AetherOptions.parse("{}").masqueSni)
+    }
+
+    @Test fun `MASQUE server name accepts domains only and is unused outside MASQUE`() {
+        for (value in listOf("https://example.com", "example.com:443", "127.0.0.1", "localhost", "-bad.example", "bad..example")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                AetherOptions.parse("""{"masqueSni":"$value"}""")
+            }
+        }
+        for (payload in listOf("""{"mode":"wireguard"}""", """{"mode":"warp-in-warp"}""", """{"psiphon":"only"}""")) {
+            assertFalse("--masque-sni" in AetherOptions.parse(payload).arguments(File("private"), 10819, 10821, 0))
+        }
+    }
+
+    @Test fun `cold probe budget includes registration path verification and latency measurement`() {
+        assertEquals(75L, AetherOptions.parse("""{"startupTimeoutSeconds":30}""").coldProbeTimeoutSeconds)
+        assertEquals(375L, AetherOptions.parse("{}").coldProbeTimeoutSeconds)
+        assertEquals(45L, AetherOptions.parse("""{"startupTimeoutSeconds":30,"psiphon":"only"}""").coldProbeTimeoutSeconds)
+    }
+
     @Test fun `official regions beyond the old shortlist are supported`() {
         for(region in listOf("JP","AU","BR","SG","ZA")) {
             val args=AetherOptions.parse("{\"psiphon\":\"chain\",\"psiphonRegion\":\"$region\"}").arguments(File("private"),10819,10821,0)

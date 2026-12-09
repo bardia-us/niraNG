@@ -113,6 +113,37 @@ void main() {
         .setMockMethodCallHandler(channel, null),
   );
 
+  testWidgets('editable MASQUE SNI and Turbo reach draft scan and save', (
+    tester,
+  ) async {
+    await _mount(tester);
+    await _reveal(tester, 'aether-scan');
+    await tester.tap(find.byKey(const ValueKey('aether-scan')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Turbo'));
+    await tester.pumpAndSettle();
+
+    const key = 'aether-masque-sni';
+    final field = find.byKey(const ValueKey(key));
+    await _reveal(tester, key);
+    expect(tester.widget<TextFormField>(field).initialValue, 'chatgpt.com');
+    await tester.enterText(field, 'alternative.example');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('aether-prepare')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('aether-save')));
+    await tester.pumpAndSettle();
+
+    for (final method in ['scanAetherDraft', 'saveAetherProfile']) {
+      final arguments =
+          calls.singleWhere((call) => call.method == method).arguments as Map;
+      final values = arguments['values'] as Map;
+      expect(values['scan'], 'turbo');
+      expect(values['masqueSni'], 'alternative.example');
+    }
+  });
+
   testWidgets(
     'changing mode restores its own endpoint and saves bounded history',
     (tester) async {

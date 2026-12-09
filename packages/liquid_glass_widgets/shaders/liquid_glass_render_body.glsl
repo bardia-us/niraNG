@@ -65,9 +65,8 @@ uniform float uWhiten;
 // behaviour, gives dark glass a small even lift toward white).
 uniform float uWhitenGated;
 
-// Slot 20: uPinchStrength. Concave horizontal-pinch strength [0..1].
-// When > 0, the pill's refraction is squeezed inward at the left/right edges,
-// creating the iOS 26 "pinched through a lens" look. The centre is left flat.
+// Slot 20: positive values use the standard indicator pinch. Negative values
+// select the navigation dock's clear optical profile.
 uniform float uPinchStrength;
 
 // Slot 21-24: uBackgroundFallback — Per-mode opaque stand-in for backdrop
@@ -294,6 +293,45 @@ vec3 frostAt(vec2 p, vec2 q, vec2 invSize) {
 
 #endif
 
+// A narrow glow outside the dock lens. Pull the colour from just inside
+// the bevel so a coloured icon leaves a soft trace rather than a second icon.
+vec4 dockEdgeBloom(vec2 point, vec2 screenUV, vec2 invSize) {
+    float dprScale = max(0.1, uEdgeConfig.z);
+    vec2 halfSize = uGeometrySize * 0.5;
+    // The matte bounds include two logical pixels of AA padding.
+    float radius = max(1.0, min(halfSize.x, halfSize.y) - 6.0 * dprScale);
+    float straight = max(0.0, halfSize.x - halfSize.y);
+    vec2 fromAxis = vec2(point.x - clamp(point.x, -straight, straight), point.y);
+    float axisDistance = length(fromAxis);
+    float gap = (axisDistance - radius) / dprScale;
+    float motion = uRimConfig.z;
+    float haloReach = mix(9.0, 17.0, motion);
+    if (gap <= -1.0 || gap >= haloReach) return vec4(0.0);
+
+    vec2 outward = fromAxis / max(axisDistance, 1.0);
+    vec2 inwardUV = outward * dprScale * invSize;
+    vec2 edgeUV = screenUV - inwardUV * gap;
+    vec2 tangent = vec2(-inwardUV.y, inwardUV.x);
+    // Average several points along the glass before deriving the halo.
+    // A single backdrop sample projects hard glyph edges past the mask.
+    vec2 sampleUV = edgeUV - inwardUV * 16.0;
+    vec4 ink = 0.32 * textureBilinear(sampleUV, uSize, invSize)
+             + 0.23 * textureBilinear(sampleUV - tangent * 8.0, uSize, invSize)
+             + 0.23 * textureBilinear(sampleUV + tangent * 8.0, uSize, invSize)
+             + 0.11 * textureBilinear(sampleUV - tangent * 16.0, uSize, invSize)
+             + 0.11 * textureBilinear(sampleUV + tangent * 16.0, uSize, invSize);
+    vec3 inherited = ink.rgb / max(ink.a, 0.001);
+    float inkLuma = dot(inherited, LUMA_WEIGHTS);
+    vec3 inkChroma = inherited - vec3(inkLuma);
+    float chroma = max(max(abs(inkChroma.r), abs(inkChroma.g)), abs(inkChroma.b));
+    float energy = clamp(1.65 * chroma + 0.22 * smoothstep(0.34, 0.88, inkLuma), 0.0, 1.0);
+    float tail = 1.0 - smoothstep(0.0, haloReach, gap);
+    float alpha = smoothstep(-1.0, 1.8, gap) * tail * tail * energy
+                * mix(0.25, 0.60, motion) * abs(uPinchStrength) * ink.a;
+    vec3 light = clamp(vec3(0.91) + 1.05 * inkChroma, 0.0, 1.0);
+    return vec4(light * alpha, alpha);
+}
+
 void main() {
 #ifdef LGR_CLEAR_ONLY
     // Preserve the uniform ABI. Clear material never supplies negative opacity.
@@ -332,19 +370,9 @@ void main() {
         geometryUV.y = 1.0 - geometryUV.y;
     #endif
 
-    // Clamp geometryUV to [0, 1] for two reasons:
-    // 1. Impeller's texture samplers may default to Repeat mode. Without this
-    //    clamp, a fragment slightly outside uGeometrySize (e.g. during
-    //    LiquidStretch scaling overshoot) wraps around and samples the opposite
-    //    edge of the geometry SDF, producing inverted normals and extreme
-    //    chromatic aliasing (jagged rainbows).
-    // 2. Fragments genuinely outside the pill (the _clipExpansion zone) get
-    //    clamped to the SDF edge, which has near-zero alpha. The
-    //    `geometryData.a < 0.01` early-out below discards them efficiently
-    //    without needing a separate bounds check here.
-    geometryUV = clamp(geometryUV, 0.0, 1.0);
-
-    vec4 geometryData = texture(uGeometryTexture, geometryUV);
+    // Impeller's sampler can repeat the geometry texture outside its bounds.
+    // Clamp the matte lookup but keep the raw coordinates for the dock halo.
+    vec4 geometryData = texture(uGeometryTexture, clamp(geometryUV, 0.0, 1.0));
 
     #if DEBUG_GEOMETRY
         fragColor = geometryData;
@@ -352,9 +380,12 @@ void main() {
     #endif
 
     if (geometryData.a < 0.01) {
-        fragColor = vec4(0);
+        fragColor = uPinchStrength < -0.001
+            ? dockEdgeBloom((geometryUV - 0.5) * uGeometrySize, screenUV, invTexSize)
+            : vec4(0.0);
         return;
     }
+    geometryUV = clamp(geometryUV, 0.0, 1.0);
 
     // --- V1: Decode true surface normal from geometry texture ---
     //
@@ -402,6 +433,38 @@ void main() {
     // Scale displacement by uRefractScale (uOpticalProps.w) to ensure logical-pixel
     // identical refraction magnitude across all device pixel ratios.
     displacement *= uOpticalProps.w;
+    // Distance from the rim in the same physical-pixel units as uThickness.
+    // The bevel saturates at uThickness on the flat face.
+    float normalizedHeight = geometryData.b;
+    float cosTerm = sqrt(max(0.0, 1.0 - normalizedHeight * normalizedHeight));
+    float rimDist = uThickness * (1.0 - cosTerm);
+    float dprScale = max(0.1, uEdgeConfig.z);
+    bool dockOptics = uPinchStrength < -0.001;
+    float dockColourWeight = 0.0;
+    if (dockOptics) {
+        // Use the capsule's own normal on all four sides. Move only the
+        // sampled colour and return to identity at both ends of the bevel,
+        // keeping a single silhouette and a clear, readable face.
+        vec2 halfSize = uGeometrySize * 0.5;
+        vec2 point = (geometryUV * 2.0 - 1.0) * halfSize;
+        float radius = min(halfSize.x, halfSize.y);
+        vec2 fromAxis = vec2(
+            point.x - clamp(point.x, radius - halfSize.x, halfSize.x - radius),
+            point.y
+        );
+        float distanceFromAxis = length(fromAxis);
+        vec2 outward = fromAxis / max(distanceFromAxis, 0.001);
+        float motion = uRimConfig.z;
+        float band = mix(56.0, 83.0, motion) * dprScale;
+        float depth = clamp((radius - distanceFromAxis) / band, 0.0, 1.0);
+        float wave = 4.0 * depth * (1.0 - depth);
+        float reach = band * mix(0.13, 0.235, motion)
+                    * ((uRefractiveIndex - 1.0) / 0.32);
+        float bevel = wave * wave;
+        displacement = outward * vec2(1.12, 0.62) * (bevel * reach)
+                     * abs(uPinchStrength);
+        dockColourWeight = 0.42 * bevel * mix(0.28, 1.0, motion) * abs(uPinchStrength);
+    }
 
     // A lens cannot show what lies beyond its far side. At the rim the normal is
     // nearly horizontal and refract() returns a displacement that grows with
@@ -419,14 +482,6 @@ void main() {
         displacement *= maxReach / reach;
     }
     if(canvasCapture) displacement=canvasMap*displacement;
-
-    // Distance from the rim, in the same physical-pixel units as uThickness:
-    // the bevel is a quarter circle of radius uThickness, so the encoded
-    // height gives it back exactly. Saturates at uThickness on the flat face.
-    float normalizedHeight = geometryData.b;
-    float cosTerm = sqrt(max(0.0, 1.0 - normalizedHeight * normalizedHeight));
-    float rimDist = uThickness * (1.0 - cosTerm);
-    float dprScale = max(0.1, uEdgeConfig.z);
 
     // iOS 27 hairline (uRimConfig.x): a half-point line on the very edge of
     // the glass. The native regular/frosted material samples the exterior,
@@ -550,13 +605,16 @@ void main() {
     // a normal tilted < 0.6° from vertical — visually indistinguishable from a
     // zero-displacement sample at any display resolution.
     vec4 refractColor;
-    if (dot(normalXY, normalXY) < 1e-4) {
+    bool flatSample = dockOptics
+        ? dot(displacement, displacement) < 0.01
+        : dot(normalXY, normalXY) < 1e-4;
+    if (flatSample) {
         // Flat interior — zero displacement, sample directly.
         refractColor = textureBilinear(screenUV, physTexSize, invTexSize);
     } else if (uChromaticAberration < 0.01) {
         vec2 refractedUV = screenUV + displacement * invTexSize;
         refractColor = textureBilinear(refractedUV, physTexSize, invTexSize);
-        if (hairline > 0.0) {
+        if (!dockOptics && hairline > 0.0) {
             // The line runs along the edge, so average it along the edge:
             // three taps 1.5 px apart keep it a line over a busy backdrop.
             vec2 tangent = vec2(-normalXY.y, normalXY.x)
@@ -568,6 +626,14 @@ void main() {
         }
     } else {
         float dispersionStrength = uChromaticAberration * 0.5;
+        if (dockOptics) {
+            // Separate wavelengths only where an image is actually bending.
+            // Reduce the spread over bright surfaces to keep glyphs legible.
+            float brightness = dot(textureBilinear(screenUV, physTexSize, invTexSize).rgb,
+                                   LUMA_WEIGHTS);
+            float materialContrast = mix(1.0, 0.48, smoothstep(0.45, 0.88, brightness));
+            dispersionStrength += mix(0.035, 0.22, uRimConfig.z) * materialContrast;
+        }
         vec2 redOffset  = displacement * (1.0 + dispersionStrength);
         vec2 blueOffset = displacement * (1.0 - dispersionStrength);
 
@@ -590,6 +656,21 @@ void main() {
     // On fully-opaque backdrops (refractColor.a == 1.0) this is a no-op.
     if (refractColor.a > 0.001) {
         refractColor.rgb /= refractColor.a;
+    }
+
+    // Let colour travel farther than the image itself. The additional tap
+    // contributes only chroma, leaving text and icon luminance on one image.
+    if (dockColourWeight > 0.005 && !flatSample) {
+        vec4 spill = textureBilinear(
+            screenUV + displacement * 1.85 * invTexSize, physTexSize, invTexSize);
+        vec3 spillRGB = spill.rgb / max(spill.a, 0.001);
+        float bodyLuma = dot(refractColor.rgb, LUMA_WEIGHTS);
+        vec3 bodyChroma = refractColor.rgb - vec3(bodyLuma);
+        vec3 spillChroma = spillRGB - vec3(dot(spillRGB, LUMA_WEIGHTS));
+        float spillEnergy = length(spillChroma);
+        float tintWeight = dockColourWeight * spill.a * smoothstep(0.035, 0.28, spillEnergy);
+        refractColor.rgb = clamp(
+            vec3(bodyLuma) + bodyChroma + spillChroma * tintWeight * 0.87, 0.0, 1.0);
     }
 
 #ifndef LGR_CLEAR_ONLY
@@ -872,7 +953,71 @@ void main() {
     // the dark native material the core adds 50/255 on black, easing to
     // about 27/255 on a near-white body: 0.196 * (1 - luma)^0.3, added in
     // sRGB. Widths are in physical pixels at 3x, hence the dprScale.
-    if (uRimConfig.y > 0.001 && rimDist < 30.0 * dprScale) {
+    if (dockOptics && uRimConfig.y > 0.001) {
+        // All lighting is in the lens matte. Spread the curved specular lobe
+        // as the leading side stretches, without changing its peak brightness.
+        vec2 lensPoint = geometryUV * 2.0 - 1.0;
+        float leadingSide = max(0.0, sign(lensPoint.x) * uLightDirection.x);
+        float sideFacing = pow(abs(rimN.x), 1.6);
+        float inset = rimDist / dprScale;
+        float motion = uRimConfig.z;
+        float stretchedInset = inset / (1.0 + 0.33 * leadingSide + 0.19 * motion);
+        float luma = clamp(dot(finalColor.rgb, LUMA_WEIGHTS), 0.0, 1.0);
+        float upperLight = 0.72 + 0.28 * clamp(dot(rimN, normalize(vec2(-0.45, -1.0))), -1.0, 1.0);
+
+        // Edge catch, curved side reflection and the softer bounce behind it.
+        float grazing = exp(-inset * 0.48) * pow(clamp(1.0 - normalZ, 0.0, 1.0), 1.5);
+        float streakDistance = (stretchedInset - 3.2) / 1.85;
+        float bounceDistance = (stretchedInset - 5.2) / 5.8;
+        float streak = exp(-streakDistance * streakDistance);
+        float bounce = exp(-bounceDistance * bounceDistance);
+        // A shallow top catch and softer bottom bounce complete the capsule
+        // against dark content. The curved sides retain the strongest light.
+        float topFacing = max(0.0, -rimN.y);
+        float bottomFacing = max(0.0, rimN.y);
+        float topLobe = exp(-stretchedInset * 0.23) * topFacing * topFacing;
+        float bottomLobe = exp(-stretchedInset * 0.30) * bottomFacing * bottomFacing;
+        float sideLight = mix(1.0, 0.61, luma);
+        float directLight = grazing * mix(0.080, 0.12, sideFacing * sideLight)
+                          + topLobe * mix(0.22, 0.065, luma)
+                          + sideFacing * sideLight * (0.24 * streak + 0.12 * bounce);
+        float reflection = uRimConfig.y * (
+            upperLight * directLight + bottomLobe * mix(0.15, 0.043, luma));
+
+        // A soft shadow just inside the light separates the bevel from the
+        // clear face. Use bounded blending so whites keep surface detail.
+        float shoulderDistance = (stretchedInset - 8.0) / 4.8;
+        float shoulder = exp(-shoulderDistance * shoulderDistance);
+        float absorption = mix(0.04, 0.045, luma) * shoulder * sideFacing * abs(uPinchStrength);
+        vec3 lightColor = mix(vec3(0.88, 0.94, 1.0), vec3(1.0), luma);
+        vec3 body = finalColor.rgb * (1.0 - absorption);
+        vec3 reflected = mix(body, lightColor, reflection);
+        // Bright backgrounds need local contrast around the glint as well.
+        finalColor.rgb = reflected;
+
+        // Cast a soft trace of the real tab ink under the centre of the lens.
+        // Sample only the flat face and fade it out well before the folded rim.
+        float face = (1.0 - smoothstep(0.40, 0.84, abs(lensPoint.x)))
+                   * smoothstep(15.0, 24.0, inset);
+        if (face > 0.001) {
+            vec2 above = vec2(0.0, -3.6 * dprScale);
+            #ifdef LGR_GLES_FLIP_SAMPLE_Y
+                above.y = -above.y;
+            #endif
+            vec2 shadowUV = screenUV + above * invTexSize;
+            vec2 spread = vec2(1.7 * dprScale * invTexSize.x, 0.0);
+            vec4 source = (
+                textureBilinear(shadowUV - spread, physTexSize, invTexSize) +
+                textureBilinear(shadowUV + spread, physTexSize, invTexSize)
+            ) * 0.5;
+            float sourceLuma = dot(source.rgb, LUMA_WEIGHTS) / max(source.a, 0.001);
+            float baseLuma = dot(refractColor.rgb, LUMA_WEIGHTS);
+            // Light and dark ink both cast a shadow on the clear face.
+            float ink = abs(sourceLuma - baseLuma);
+            float shadow = smoothstep(0.05, 0.72, ink) * face * abs(uPinchStrength);
+            finalColor.rgb *= 1.0 - mix(0.13, 0.17, luma) * shadow;
+        }
+    } else if (uRimConfig.y > 0.001 && rimDist < 30.0 * dprScale) {
         // The lobe on the lit side is a little stronger: on a black page
         // the light material reads +50 there and +32 opposite, the dark
         // material about equal.
@@ -900,9 +1045,11 @@ void main() {
     // than blended, which is how the native line stays a fixed step below
     // any backdrop colour.
     if (hairline > 0.0) {
-        float across = 1.0 - dot(rimN, uLightDirection) * dot(rimN, uLightDirection);
+        float along = dockOptics ? rimN.x : dot(rimN, uLightDirection);
+        float across = 1.0 - along * along;
         across = pow(max(across, 0.0), 1.75);
-        float shade = uRimConfig.x * 0.314 * mix(uRimConfig.z, 1.0, across);
+        float endShade = dockOptics ? 0.18 : uRimConfig.z;
+        float shade = uRimConfig.x * 0.314 * mix(endShade, 1.0, across);
         finalColor.rgb = max(finalColor.rgb - vec3(shade * hairline), 0.0);
     }
 

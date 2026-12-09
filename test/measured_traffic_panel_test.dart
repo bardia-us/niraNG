@@ -98,7 +98,10 @@ void main() {
           );
           expect(tester.takeException(), isNull);
           await tester.tap(
-            find.descendant(of: dialog, matching: find.byType(TextButton)).last,
+            find.descendant(
+              of: dialog,
+              matching: find.byIcon(Icons.close_rounded),
+            ),
           );
           await tester.pumpAndSettle();
           expect(dialog, findsNothing);

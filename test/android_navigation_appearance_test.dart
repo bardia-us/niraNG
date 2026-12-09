@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:nirang/core/widgets/glass_dialog.dart';
@@ -13,6 +14,7 @@ import 'package:nirang/core/localization/app_strings.dart';
 import 'package:nirang/core/platform/native_models.dart';
 import 'package:nirang/core/theme/app_theme.dart';
 import 'package:nirang/core/widgets/glass_surface.dart';
+import 'package:nirang/core/widgets/clay_surface.dart';
 import 'package:nirang/core/widgets/menu_activity.dart';
 import 'package:nirang/core/widgets/whats_new_dialog.dart';
 import 'package:nirang/core/registration/device_registration.dart';
@@ -24,16 +26,24 @@ import 'package:nirang/features/servers/servers_screen.dart';
 import 'package:nirang/features/settings/settings_screen.dart';
 
 class _NavigationController extends AppController {
-  _NavigationController({this.feedbackMode = 'off', this.whatsNew = false});
+  _NavigationController({
+    this.feedbackMode = 'off',
+    this.whatsNew = false,
+    this.performanceMode = false,
+    this.pendingClaim,
+  });
 
   final String feedbackMode;
   final bool whatsNew;
+  final bool performanceMode;
+  final Future<void>? pendingClaim;
   bool _claimedWhatsNew = false;
 
   @override
   Future<bool> claimWhatsNew() async {
     if (_claimedWhatsNew) return false;
     _claimedWhatsNew = true;
+    await pendingClaim;
     return true;
   }
 
@@ -44,7 +54,7 @@ class _NavigationController extends AppController {
     whatsNewSeenBuild: whatsNew ? 4058 : 4059,
     whatsNewUpgradeFromBuild: whatsNew ? 4058 : 0,
     settings: NativeSettings(
-      performanceMode: false,
+      performanceMode: performanceMode,
       performanceModePrompted: true,
       feedbackMode: feedbackMode,
     ),
@@ -70,6 +80,9 @@ Future<void> _mountShell(
   String feedbackMode = 'off',
   Size? reportedViewport,
   bool whatsNew = false,
+  Locale locale = const Locale('en'),
+  bool performanceMode = false,
+  Future<void>? pendingClaim,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -78,11 +91,15 @@ Future<void> _mountShell(
           () => _NavigationController(
             feedbackMode: feedbackMode,
             whatsNew: whatsNew,
+            performanceMode: performanceMode,
+            pendingClaim: pendingClaim,
           ),
         ),
       ],
       child: MaterialApp(
         theme: AppTheme.light,
+        locale: locale,
+        supportedLocales: const [Locale('en'), Locale('fa')],
         builder: reportedViewport == null
             ? null
             : (context, child) => MediaQuery(
@@ -103,27 +120,65 @@ Future<void> _mountShell(
 }
 
 void main() {
-  testWidgets('startup notes wait until an early Servers tap finishes', (
+  testWidgets('startup notes open ready while GitHub is still pending', (
     tester,
   ) async {
+    rootBundle.evict('assets/release_notes/1.2.5.md');
     final client = _PendingClient();
     startupNetworkReady.value = true;
     addTearDown(() => startupNetworkReady.value = false);
     await HttpOverrides.runZoned(() async {
       await _mountShell(tester, whatsNew: true);
+      expect(client.pending.isCompleted, isFalse);
+      final dialog = find.byType(WhatsNewDialog);
+      expect(dialog, findsOneWidget);
+      expect(
+        ModalRoute.of(tester.element(dialog))!.animation!.isCompleted,
+        isTrue,
+      );
+      expect(find.text('Loading release notes…'), findsNothing);
+      expect(find.text('Got it').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Got it'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Servers').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<PageView>(find.byType(PageView)).controller!.page,
+        1,
+      );
+      client.pending.completeError(const SocketException('offline'));
+      await tester.pumpAndSettle();
+      expect(dialog, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, createHttpClient: (_) => client);
+  });
+
+  testWidgets('startup notes wait until an early Servers tap finishes', (
+    tester,
+  ) async {
+    rootBundle.evict('assets/release_notes/1.2.5.md');
+    final client = _PendingClient();
+    final claim = Completer<void>();
+    startupNetworkReady.value = true;
+    addTearDown(() => startupNetworkReady.value = false);
+    await HttpOverrides.runZoned(() async {
+      await _mountShell(tester, whatsNew: true, pendingClaim: claim.future);
       await tester.tap(find.text('Servers').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 24));
-      client.pending.completeError(const SocketException('offline'));
+      claim.complete();
       await tester.pump();
       expect(find.byType(WhatsNewDialog), findsNothing);
-      await tester.pumpAndSettle();
+      for (var frame = 0; frame < 20; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
       expect(
         tester.widget<PageView>(find.byType(PageView)).controller!.page,
         1,
       );
       expect(find.byType(WhatsNewDialog), findsOneWidget);
       await tester.tap(find.text('Close'));
+      client.pending.completeError(const SocketException('offline'));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
     }, createHttpClient: (_) => client);
@@ -177,12 +232,7 @@ void main() {
           matching: find.byType(FrostedSurface),
         )
         .first;
-    final bottom = find
-        .ancestor(
-          of: find.byType(NavigationBar),
-          matching: find.byType(FrostedSurface),
-        )
-        .first;
+    final bottom = find.byKey(const ValueKey('navigation-dock-backdrop'));
     final topFilter = tester.widget<BackdropFilter>(
       find.descendant(of: top, matching: find.byType(BackdropFilter)).first,
     );
@@ -208,12 +258,7 @@ void main() {
             matching: find.byType(FrostedSurface),
           )
           .first;
-      final bottom = find
-          .ancestor(
-            of: find.byType(NavigationBar),
-            matching: find.byType(FrostedSurface),
-          )
-          .first;
+      final bottom = find.byKey(const ValueKey('navigation-dock-backdrop'));
       expect(tester.widget<FrostedSurface>(top).backdropKey, isNull);
       expect(tester.widget<FrostedSurface>(bottom).backdropKey, isNull);
       await tester.pumpWidget(const SizedBox());
@@ -780,10 +825,154 @@ void main() {
     },
   );
 
+  for (final locale in [const Locale('en'), const Locale('fa')]) {
+    testWidgets('dock glass follows drag in ${locale.languageCode}', (
+      tester,
+    ) async {
+      await _mountShell(tester, locale: locale);
+      final dock = find.byType(NavigationBar);
+      final tabs = find.descendant(
+        of: dock,
+        matching: find.byType(NavigationDestination),
+      );
+      final indicator = find.byKey(const ValueKey('navigation-glass-lens'));
+      final home = tester.getCenter(tabs.at(0));
+      final settings = tester.getCenter(tabs.at(2));
+      expect(tester.getCenter(indicator).dx, closeTo(home.dx, 1));
+
+      final gesture = await tester.startGesture(home);
+      final middle = Offset.lerp(home, settings, .56)!;
+      await gesture.moveTo(middle);
+      await gesture.moveTo(
+        middle + Offset((settings.dx - home.dx).sign * 6, 0),
+      );
+      await tester.pump();
+      expect(tester.getCenter(indicator).dx, closeTo(middle.dx, 9));
+      expect(tester.widget<NavigationBar>(dock).selectedIndex, 0);
+      await gesture.cancel();
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(indicator).dx, closeTo(home.dx, 1));
+
+      final second = await tester.startGesture(home);
+      await second.moveTo(middle);
+      await second.moveTo(settings);
+      await tester.pump();
+      await second.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<NavigationBar>(dock).selectedIndex, 2);
+      expect(tester.getCenter(indicator).dx, closeTo(settings.dx, 1));
+    });
+  }
+
+  testWidgets('dock glass travels between tabs after a tap', (tester) async {
+    await _mountShell(tester);
+    final indicator = find.byKey(const ValueKey('navigation-glass-lens'));
+    final raised = find.byKey(const ValueKey('navigation-glass-raised'));
+    final rail = find.byKey(const ValueKey('navigation-dock-backdrop'));
+    expect(raised, findsNothing);
+    final start = tester.getCenter(indicator).dx;
+    await tester.tap(find.text('Settings').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 85));
+    expect(raised, findsOneWidget);
+    expect(
+      tester.getSize(indicator).height,
+      lessThan(tester.getRect(rail).height),
+    );
+    final during = tester.getCenter(indicator).dx;
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(raised, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(raised, findsNothing);
+    final end = tester.getCenter(indicator).dx;
+    expect(during, inExclusiveRange(start, end));
+  });
+
+  testWidgets(
+    'dock lens lifts from its own position and ignores outside drag',
+    (tester) async {
+      await _mountShell(tester);
+      final lens = find.byKey(const ValueKey('navigation-glass-lens'));
+      final raised = find.byKey(const ValueKey('navigation-glass-raised'));
+      final nav = find.byType(NavigationBar);
+      final tabs = find.descendant(
+        of: nav,
+        matching: find.byType(NavigationDestination),
+      );
+      final center = tester.getCenter(lens);
+      expect(raised, findsNothing);
+      final outside = await tester.startGesture(tester.getCenter(tabs.at(1)));
+      await outside.moveTo(tester.getCenter(tabs.at(2)));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(lens), center);
+      expect(raised, findsNothing);
+      await outside.up();
+      await tester.pumpAndSettle();
+      expect(tester.widget<NavigationBar>(nav).selectedIndex, 0);
+
+      final touching = await tester.startGesture(center + const Offset(26, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 130));
+      expect(raised, findsOneWidget);
+      expect(tester.getCenter(lens).dx, closeTo(center.dx, 1));
+      final heldBounds = tester.getRect(lens);
+      final rail = find.byKey(const ValueKey('navigation-dock-backdrop'));
+      final railBounds = tester.getRect(rail);
+      final heldLight = tester
+          .widget<GlassSurface>(raised)
+          .opticalSettings!
+          .rimLight;
+      await touching.moveBy(const Offset(90, 0));
+      await tester.pump();
+      final draggedBounds = tester.getRect(lens).shift(const Offset(-90, 0));
+      expect(draggedBounds.width, lessThan(heldBounds.width));
+      expect(draggedBounds.height, greaterThan(heldBounds.height));
+      expect(draggedBounds.height, greaterThan(tester.getRect(rail).height));
+      expect(draggedBounds.center.dx, greaterThan(heldBounds.center.dx));
+      expect(tester.getRect(rail).size, railBounds.size);
+      expect(
+        tester.widget<GlassSurface>(raised).opticalSettings!.rimLight,
+        greaterThan(heldLight),
+      );
+      final nextTab = tester.getCenter(tabs.at(1));
+      final nextIcon = find.byKey(
+        const ValueKey('navigation-dock-destination-1'),
+      );
+      for (final offset in [-30.0, 0.0, 30.0]) {
+        await touching.moveTo(Offset(nextTab.dx + 26 + offset, center.dy));
+        await tester.pump();
+        expect(tester.getRect(lens).contains(nextTab), isTrue);
+        final scale = tester.widget<Transform>(nextIcon).transform.entry(0, 0);
+        expect(scale, closeTo(.83, .001));
+      }
+      final beforePull = tester.getRect(rail);
+      await touching.moveTo(Offset(beforePull.right + 75, center.dy));
+      await tester.pump();
+      expect(tester.getRect(rail).width, greaterThan(beforePull.width));
+      expect(tester.getRect(rail).center.dx, greaterThan(beforePull.center.dx));
+      await touching.cancel();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 45));
+      expect(raised, findsOneWidget);
+      expect(
+        tester.widget<GlassSurface>(raised).visibility,
+        inExclusiveRange(0, 1),
+      );
+      await tester.pump(const Duration(milliseconds: 70));
+      expect(raised, findsNothing);
+      await tester.pumpAndSettle();
+      expect(raised, findsNothing);
+      expect(tester.getCenter(lens), center);
+    },
+  );
+
   testWidgets('bottom destination has a gentle elastic pressed state', (
     tester,
   ) async {
-    await _mountShell(tester);
+    await _mountShell(tester, performanceMode: true);
+    expect(find.byType(ClayNavigationIcon), findsNWidgets(3));
+    expect(find.byKey(const ValueKey('navigation-glass-lens')), findsNothing);
     final destination = find.byType(NavigationDestination).first;
     final scaleFinder = find.ancestor(
       of: destination,

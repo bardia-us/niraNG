@@ -13,6 +13,7 @@ import java.security.MessageDigest
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import org.json.JSONObject
@@ -71,6 +72,9 @@ class AetherSession(
     /** Standalone scan keeps a temporary local proxy until its caller stops it in finally. */
     fun scan(config: String) = startInternal(config, true, verifyPath = true)
 
+    /** Verify the saved path as a connection would, including any pinned endpoint. */
+    fun verify(config: String) = startInternal(config, false, verifyPath = true)
+
     private fun startInternal(config: String, rescan: Boolean, verifyPath: Boolean = false) {
         validate(config)
         val token = owner.begin()
@@ -97,7 +101,7 @@ class AetherSession(
                 }
                 Thread.sleep(250)
             }
-            throw IllegalStateException("Aether could not find a working path in time; retry or rescan on another network")
+            throw TimeoutException("Aether could not find a working path in time")
         } catch (failure: Throwable) {
             owner.finish(token)
             throw failure
@@ -128,7 +132,8 @@ class AetherSession(
                 process.waitFor(150, TimeUnit.MILLISECONDS)
             }
             checkCurrent(token)
-            check(!process.isAlive && process.exitValue() == 0 &&
+            if (process.isAlive) throw TimeoutException("Aether identity registration timed out")
+            check(process.exitValue() == 0 &&
                 options.identityFiles.all { File(staging, it).isFile }) {
                 "Secure WARP registration failed. Existing identities were retained; retry via an available VPN or another network"
             }
