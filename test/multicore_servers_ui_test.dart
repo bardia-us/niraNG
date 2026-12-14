@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,6 +7,7 @@ import 'package:nirang/core/localization/app_strings.dart';
 import 'package:nirang/core/platform/native_models.dart';
 import 'package:nirang/core/theme/app_theme.dart';
 import 'package:nirang/core/widgets/live_liquid_glass.dart';
+import 'package:nirang/core/widgets/country_flag_badge.dart';
 import 'package:nirang/features/servers/servers_screen.dart';
 import 'package:nirang/features/vpn/app_controller.dart';
 
@@ -26,8 +28,8 @@ class _Controller extends AppController {
         ServerInfo(
           id: kind,
           name: 'Profile $kind',
-          country: kind == 'aether2' ? 'DE' : '',
-          psiphonEnabled: kind.startsWith('aether'),
+          country: kind == 'aether2' ? 'FI' : '',
+          psiphonEnabled: kind == 'aether',
           protocol: kind,
           transport: '',
           security: '',
@@ -70,6 +72,36 @@ Future<void> _mount(
 }
 
 void main() {
+  testWidgets('group visibility survives reopening independently', (
+    tester,
+  ) async {
+    const channel = MethodChannel('dev.nirang.client/control');
+    final saved = <String, bool>{'aether': false, 'subscription': true};
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'loadServerGroups') return saved;
+      if (call.method == 'saveServerGroup') {
+        final args = call.arguments as Map;
+        saved[args['group'] as String] = args['expanded'] as bool;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await _mount(tester);
+    expect(find.text('Profile aether'), findsNothing);
+    expect(find.text('Profile uri'), findsOneWidget);
+    for (final group in ['aether', 'subscription']) {
+      await tester.tap(find.byKey(ValueKey('server-group-$group')));
+      await tester.pumpAndSettle();
+    }
+    await tester.pumpWidget(const SizedBox());
+    await _mount(tester);
+    expect(find.text('Profile aether'), findsOneWidget);
+    expect(find.text('Profile uri'), findsNothing);
+    expect(saved, {'aether': true, 'subscription': false});
+  });
+
   tearDown(() => liveGlassReadyListenable.value = false);
   for (final persian in [false, true]) {
     testWidgets('section count follows its title with spacing (fa=$persian)', (
@@ -158,6 +190,23 @@ void main() {
         ),
         findsNothing,
       );
+      final regional = find.ancestor(
+        of: find.text('Profile aether2'),
+        matching: find.byType(ListTile),
+      );
+      final flag = find.descendant(
+        of: regional,
+        matching: find.byType(CountryFlagBadge),
+      );
+      expect(tester.widget<CountryFlagBadge>(flag).countryCode, 'FI');
+      expect(
+        find.descendant(
+          of: regional,
+          matching: find.byIcon(Icons.public_rounded),
+        ),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('aether-brand-aether2')), findsNothing);
     },
   );
 

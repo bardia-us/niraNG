@@ -31,6 +31,9 @@ class AppController extends AsyncNotifier<AppSnapshot> {
   int _noticeRevision = 0;
   final _operationGuard = AsyncOperationGuard();
   Future<void> _serverMutationTail = Future<void>.value();
+  int _selectionRevision = 0;
+  String? _pendingSelection;
+  String? _lastAcceptedSelection;
   final Map<String, int> _pingRevisions = {};
   Map<String, int>? _activeServerPingRevisions;
   final _ipClock = Stopwatch()..start();
@@ -43,9 +46,7 @@ class AppController extends AsyncNotifier<AppSnapshot> {
     _events = NirangNative.events.listen(
       _handleEvent,
       onError: (Object error, StackTrace stack) {
-        _set(
-          (value) => value.copyWith(subscriptionError: _friendlyError(error)),
-        );
+        _showNotice(_friendlyError(error), NoticeTone.error);
       },
     );
     ref.onDispose(() {
@@ -108,29 +109,61 @@ class AppController extends AsyncNotifier<AppSnapshot> {
 
   void _set(AppSnapshot Function(AppSnapshot value) update) {
     final current = _current;
-    if (current != null) state = AsyncData(update(current));
+    if (current == null) return;
+    final next = update(current);
+    final pending = _pendingSelection;
+    state = AsyncData(
+      pending != null && !identical(next.servers, current.servers)
+          ? _withSelection(next, pending)
+          : next,
+    );
+  }
+
+  AppSnapshot _withSelection(AppSnapshot app, String? id) {
+    if (id == null || !app.servers.any((s) => s.id == id && !s.selected)) {
+      return app;
+    }
+    return app.copyWith(
+      servers: [
+        for (final server in app.servers)
+          if (server.selected || server.id == id)
+            server.copyWith(selected: server.id == id)
+          else
+            server,
+      ],
+    );
+  }
+
+  void _applySubscription(Map<dynamic, dynamic> data) {
+    _set((value) {
+      final refreshed = value.copyWith(
+        servers: _servers(data['servers']),
+        usage: SubscriptionUsage.fromMap(_map(data['usage'])),
+        lastUpdated: _number(data['lastUpdated']),
+        deletedServerCount: _number(data['deletedServerCount']),
+      );
+      // The response can predate a tap. Accept the native fallback only
+      // when the chosen profile disappeared from the new subscription.
+      return _withSelection(refreshed, value.selectedServer?.id);
+    });
   }
 
   Future<void> refreshSubscription() =>
       _operationGuard.run('refreshSubscription', _refreshSubscription);
 
   Future<void> _refreshSubscription() async {
-    _showNotice('Updating subscription…', NoticeTone.processing);
-    _set(
-      (value) =>
-          value.copyWith(isRefreshing: true, clearSubscriptionError: true),
+    _showNotice(
+      _message('Updating subscription…', 'در حال به‌روزرسانی اشتراک…'),
+      NoticeTone.processing,
     );
+    _set((value) => value.copyWith(isRefreshing: true));
     try {
       final data = await NirangNative.refreshSubscription();
-      _set(
-        (value) => value.copyWith(
-          servers: _servers(data['servers']),
-          usage: SubscriptionUsage.fromMap(_map(data['usage'])),
-          lastUpdated: _number(data['lastUpdated']),
-          deletedServerCount: _number(data['deletedServerCount']),
-        ),
+      _applySubscription(data);
+      _showNotice(
+        _message('Subscription updated successfully', 'اشتراک به‌روز شد.'),
+        NoticeTone.success,
       );
-      _showNotice('Subscription updated successfully', NoticeTone.success);
     } catch (error) {
       if (error is PlatformException && error.code == 'blocked') {
         markDeviceAccessBlocked(error.message);
@@ -138,9 +171,7 @@ class AppController extends AsyncNotifier<AppSnapshot> {
       if (error is PlatformException && error.code == 'outdated') {
         markDeviceUpdateRequired();
       }
-      _set((value) => value.copyWith(subscriptionError: _friendlyError(error)));
-      _showNotice('Subscription update failed', NoticeTone.error);
-      rethrow;
+      _showNotice(_friendlyError(error), NoticeTone.error);
     } finally {
       _set((value) => value.copyWith(isRefreshing: false));
     }
@@ -148,9 +179,27 @@ class AppController extends AsyncNotifier<AppSnapshot> {
 
   Future<void> selectServer(String id) {
     _playInteractionFeedback();
+    final revision = ++_selectionRevision;
+    if (_pendingSelection == null) {
+      _lastAcceptedSelection = _current?.selectedServer?.id;
+    }
+    _pendingSelection = id;
+    _set((value) => _withSelection(value, id));
     return _queueServerMutation(() async {
-      final servers = await NirangNative.selectServer(id);
-      _applyNativeServers(servers);
+      if (revision != _selectionRevision) return;
+      try {
+        final servers = await NirangNative.selectServer(id);
+        _lastAcceptedSelection = _servers(
+          servers,
+        ).where((s) => s.selected).firstOrNull?.id;
+      } catch (_) {
+        if (revision == _selectionRevision) rethrow;
+      } finally {
+        if (revision == _selectionRevision) {
+          _pendingSelection = null;
+          _set((value) => _withSelection(value, _lastAcceptedSelection));
+        }
+      }
     });
   }
 
@@ -553,15 +602,7 @@ class AppController extends AsyncNotifier<AppSnapshot> {
           ),
         );
       case 'subscription':
-        final update = _map(data);
-        _set(
-          (value) => value.copyWith(
-            servers: _servers(update['servers']),
-            usage: SubscriptionUsage.fromMap(_map(update['usage'])),
-            lastUpdated: _number(update['lastUpdated']),
-            deletedServerCount: _number(update['deletedServerCount']),
-          ),
-        );
+        _applySubscription(_map(data));
       case 'settings':
         _set(
           (value) =>
@@ -570,7 +611,13 @@ class AppController extends AsyncNotifier<AppSnapshot> {
       case 'coreVersion':
         _set((value) => value.copyWith(coreVersion: '$data'));
       case 'subscriptionError':
-        _set((value) => value.copyWith(subscriptionError: '$data'));
+        _showNotice(
+          _message(
+            'Subscription update failed. Try again later.',
+            'اشتراک به‌روز نشد. کمی بعد دوباره تلاش کنید.',
+          ),
+          NoticeTone.error,
+        );
       case 'accessBlocked':
         final details = _map(data);
         markDeviceAccessBlocked('${details['message'] ?? ''}');
@@ -602,7 +649,6 @@ class AppController extends AsyncNotifier<AppSnapshot> {
     subscriptionConfigured: map['subscriptionConfigured'] == true,
     telegramEligible: map['telegramEligible'] == true,
     telegramStage: '${map['telegramStage'] ?? 'first'}',
-    subscriptionError: map['subscriptionError']?.toString(),
     deletedServerCount: _number(map['deletedServerCount']),
   );
 

@@ -34,6 +34,7 @@ class LiquidActionMenu<T> extends ConsumerStatefulWidget {
     required this.fallback,
     this.icon = const Icon(Icons.more_vert_rounded),
     this.serverActions = false,
+    this.menuSettings,
     this.reuseParentGlass = false,
     this.triggerDecorator,
     this.triggerSettings,
@@ -44,6 +45,7 @@ class LiquidActionMenu<T> extends ConsumerStatefulWidget {
   final String tooltip;
   final Widget fallback, icon;
   final bool serverActions;
+  final glass.LiquidGlassSettings? menuSettings;
 
   /// A control on an optical panel uses the panel's computed backdrop and
   /// upstream vibrancy/rim, rather than refracting the same glass twice.
@@ -129,10 +131,12 @@ class _LiquidActionMenuState<T> extends ConsumerState<LiquidActionMenu<T>> {
           menuPadding: const EdgeInsets.symmetric(vertical: 8),
           menuBorderRadius: 24,
           selectionColor: theme.colorScheme.onSurface.withValues(alpha: .08),
-          settings: liquidMessageSettings(
-            theme.brightness,
-            performanceMode: performance,
-          ),
+          settings:
+              widget.menuSettings ??
+              liquidMessageSettings(
+                theme.brightness,
+                performanceMode: performance,
+              ),
           quality: glass.GlassQuality.premium,
           triggerBuilder: (context, toggle) {
             final reuseHost =
@@ -286,11 +290,13 @@ class LiquidConnectButton extends ConsumerWidget {
     required this.label,
     required this.icon,
     required this.onPressed,
+    this.activeTint,
     super.key,
   });
   final String label;
   final Widget icon;
   final VoidCallback? onPressed;
+  final Color? activeTint;
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
@@ -342,7 +348,22 @@ class LiquidConnectButton extends ConsumerWidget {
           height: 46,
           width: null,
           shape: const glass.LiquidRoundedRectangle(borderRadius: 18),
-          settings: liquidControlSettings(theme.brightness),
+          settings: theme.brightness == Brightness.dark
+              ? liquidControlSettings(theme.brightness).copyWith(
+                  rimLight: 1.42,
+                  rimShade: .36,
+                  lightIntensity: .22,
+                  fresnelStrength: .34,
+                  thickness: 42,
+                )
+              : liquidControlSettings(theme.brightness).copyWith(
+                  rimLight: 1.65,
+                  rimShade: .42,
+                  lightIntensity: .32,
+                  fresnelStrength: .46,
+                  thickness: 46,
+                  backdropZoom: 1.035,
+                ),
           quality: decorative
               ? glass.GlassQuality.minimal
               : ready
@@ -350,37 +371,137 @@ class LiquidConnectButton extends ConsumerWidget {
               : glass.GlassQuality.minimal,
           stretch: .25,
           interactionScale: 1.04,
-          child: decorative
-              ? SizedBox(
-                  height: 46,
-                  child: DecorativeGlassSurface(
-                    radius: 18,
-                    compact: true,
-                    child: _connectContent(theme),
-                  ),
-                )
-              : _connectContent(theme),
+          child: _connectContent(theme, decorative: decorative),
         ),
       ),
     );
   }
 
-  Widget _connectContent(ThemeData theme) => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 14),
-    child: Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        icon,
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: theme.textTheme.labelLarge?.copyWith(
-            color: theme.colorScheme.onSurface,
+  Widget _connectContent(ThemeData theme, {required bool decorative}) =>
+      SizedBox(
+        height: 46,
+        child: CustomPaint(
+          painter: _ConnectFinish(
+            surface: theme.colorScheme.surfaceContainerHigh,
+            tint: activeTint ?? theme.colorScheme.primary,
+            dark: theme.brightness == Brightness.dark,
+            decorative: decorative,
+            active: activeTint != null,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                icon,
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
+      );
+}
+
+/// Stays inside the control's elastic transform. The Home variant paints its
+/// body on the canvas and needs no additional backdrop capture.
+class _ConnectFinish extends CustomPainter {
+  const _ConnectFinish({
+    required this.surface,
+    required this.tint,
+    required this.dark,
+    required this.decorative,
+    required this.active,
+  });
+
+  final Color surface, tint;
+  final bool dark, decorative, active;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final bounds = Offset.zero & size;
+    final shape = RRect.fromRectAndRadius(
+      bounds.deflate(.55),
+      const Radius.circular(17.45),
+    );
+    final paint = Paint();
+
+    if (decorative) {
+      final face = Color.lerp(surface, tint, active ? .15 : .045)!;
+      final fill = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: const [0, .35, .76, 1],
+        colors: [
+          Color.lerp(face, Colors.white, dark ? .12 : .80)!,
+          Color.lerp(face, Colors.white, dark ? .02 : .37)!,
+          face,
+          Color.lerp(face, tint, dark ? .11 : .08)!,
+        ],
+      );
+      canvas.drawRRect(shape, paint..shader = fill.createShader(bounds));
+    } else if (active) {
+      canvas.drawRRect(shape, paint..color = tint.withValues(alpha: .08));
+    }
+
+    // Broad, soft reflection at the top. The centre stays calm behind the label.
+    final beam = Rect.fromLTWH(
+      bounds.left + size.width * .08,
+      bounds.top + 1,
+      size.width * .72,
+      13,
+    );
+    canvas.save();
+    canvas.clipRRect(shape);
+    canvas.translate(beam.center.dx, beam.center.dy);
+    canvas.scale(beam.width / 2, beam.height / 2);
+    const spot = Rect.fromLTRB(-1, -1, 1, 1);
+    canvas.drawOval(
+      spot,
+      paint
+        ..shader = RadialGradient(
+          colors: [
+            Colors.white.withValues(alpha: dark ? .33 : .54),
+            const Color(0x00FFFFFF),
+          ],
+          stops: const [.03, 1],
+        ).createShader(spot),
+    );
+    canvas.restore();
+
+    final edge = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const [0, .38, .68, 1],
+      colors: [
+        Colors.white.withValues(alpha: dark ? .44 : .94),
+        Colors.white.withValues(alpha: dark ? .13 : .57),
+        tint.withValues(alpha: dark ? .19 : .21),
+        Colors.white.withValues(alpha: dark ? .28 : .70),
       ],
-    ),
-  );
+    );
+    canvas.drawRRect(
+      shape,
+      paint
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = .75
+        ..shader = edge.createShader(bounds),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_ConnectFinish oldDelegate) =>
+      surface != oldDelegate.surface ||
+      tint != oldDelegate.tint ||
+      dark != oldDelegate.dark ||
+      decorative != oldDelegate.decorative ||
+      active != oldDelegate.active;
 }
 
 /// Claim drags on an elastic control without swallowing taps. Upstream tracks

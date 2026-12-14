@@ -12,6 +12,7 @@ Future<T?> showNirangDialog<T>({
   bool barrierDismissible = true,
   Color barrierColor = Colors.transparent,
   bool animate = true,
+  double contentBlur = 2.5,
   VoidCallback? onShown,
 }) {
   final decorative = DecorativeGlassScope.of(context);
@@ -35,7 +36,9 @@ Future<T?> showNirangDialog<T>({
         : glass.GlassMaterializeTransition(
             animation: animation,
             scaleFrom: MediaQuery.disableAnimationsOf(context) ? 1 : 1.04,
-            contentSigma: MediaQuery.disableAnimationsOf(context) ? 0 : 2.5,
+            contentSigma: MediaQuery.disableAnimationsOf(context)
+                ? 0
+                : contentBlur,
             child: child,
           ),
   );
@@ -236,8 +239,9 @@ class NirangAlertDialog extends StatelessWidget {
                     child: Theme(
                       data: theme.copyWith(
                         filledButtonTheme: FilledButtonThemeData(
-                          style: _actionStyle(theme)
-                              .merge(theme.filledButtonTheme.style),
+                          style: _actionStyle(
+                            theme,
+                          ).merge(theme.filledButtonTheme.style),
                         ),
                       ),
                       child: OverflowBar(

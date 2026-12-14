@@ -5,7 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/formatters.dart';
 import '../../core/localization/app_strings.dart';
 import '../../core/widgets/glass_dialog.dart';
-import '../../core/widgets/glass_surface.dart';
+import '../../core/widgets/edge_frost.dart';
 import '../../core/platform/native_models.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_facing_error.dart';
@@ -79,7 +79,13 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
       _nearBottom = _scrollController.position.extentAfter < 48;
     });
     return Scaffold(
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
+        clipBehavior: Clip.none,
+        leadingWidth: 64,
+        titleSpacing: 4,
+        leading: const Center(child: FrostBackButton()),
+        flexibleSpace: const FrostHeader(),
         backgroundColor: Colors.transparent,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
@@ -98,104 +104,85 @@ class _LogsScreenState extends ConsumerState<LogsScreen> {
           ),
         ],
       ),
-      body: Column(
-        children: [
-          const Divider(height: 1),
-          Expanded(
-            child: visibleLogs.isEmpty
-                ? Center(child: Text(context.s('noLogs')))
-                : Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                    child: GlassSurface(
-                      showShadow: false,
-                      child: SelectionArea(
-                        onSelectionChanged: _selectionChanged,
-                        child: NotificationListener<ScrollNotification>(
-                          onNotification: (notification) {
-                            _nearBottom = notification.metrics.extentAfter < 48;
-                            return false;
-                          },
-                          child: ListView.separated(
-                            controller: _scrollController,
-                            scrollCacheExtent: const ScrollCacheExtent.pixels(
-                              420,
-                            ),
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            itemCount: visibleLogs.length,
-                            separatorBuilder: (_, _) => Divider(
-                              height: 1,
-                              indent: 38,
-                              endIndent: 14,
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .outlineVariant
-                                  .withValues(alpha: .35),
-                            ),
-                            itemBuilder: (context, index) {
-                              final log = visibleLogs[index];
-                              final color = switch (log.level) {
-                                'error' => Theme.of(context).colorScheme.error,
-                                'warning' => context.semanticColors.warning,
-                                _ => Theme.of(context).colorScheme.primary,
-                              };
-                              return Padding(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 12,
-                                ),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 7),
-                                      child: Icon(
-                                        Icons.circle,
-                                        size: 7,
-                                        color: color,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            log.message,
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodyMedium
-                                                ?.copyWith(height: 1.5),
-                                          ),
-                                          const SizedBox(height: 5),
-                                          Text(
-                                            formatDateTime(
-                                              log.time.millisecondsSinceEpoch,
-                                            ),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .labelSmall
-                                                ?.copyWith(
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .onSurfaceVariant,
-                                                ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              );
-                            },
-                          ),
-                        ),
-                      ),
-                    ),
+      body: visibleLogs.isEmpty
+          ? Center(child: Text(context.s('noLogs')))
+          : SelectionArea(
+              onSelectionChanged: _selectionChanged,
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (notification) {
+                  _nearBottom = notification.metrics.extentAfter < 48;
+                  return false;
+                },
+                child: ListView.separated(
+                  controller: _scrollController,
+                  scrollCacheExtent: const ScrollCacheExtent.pixels(420),
+                  padding: EdgeInsets.fromLTRB(
+                    6,
+                    MediaQuery.paddingOf(context).top + kToolbarHeight + 16,
+                    6,
+                    MediaQuery.paddingOf(context).bottom + 20,
                   ),
-          ),
-        ],
-      ),
+                  itemCount: visibleLogs.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 1,
+                    indent: 38,
+                    endIndent: 14,
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.outlineVariant.withValues(alpha: .35),
+                  ),
+                  itemBuilder: (context, index) {
+                    final log = visibleLogs[index];
+                    final color = switch (log.level) {
+                      'error' => Theme.of(context).colorScheme.error,
+                      'warning' => context.semanticColors.warning,
+                      _ => Theme.of(context).colorScheme.primary,
+                    };
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 7),
+                            child: Icon(Icons.circle, size: 7, color: color),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  log.message,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.bodyMedium?.copyWith(height: 1.5),
+                                ),
+                                const SizedBox(height: 5),
+                                Text(
+                                  formatDateTime(
+                                    log.time.millisecondsSinceEpoch,
+                                  ),
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ),
     );
   }
 

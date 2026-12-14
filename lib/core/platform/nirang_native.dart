@@ -121,6 +121,15 @@ class NirangNative {
         'values': values,
       }) ??
       {};
+  static Future<Map<String, bool>> loadServerGroups() async =>
+      await _methods.invokeMapMethod<String, bool>('loadServerGroups') ?? {};
+
+  static Future<void> saveServerGroup(String group, bool expanded) =>
+      _methods.invokeMethod<void>('saveServerGroup', {
+        'group': group,
+        'expanded': expanded,
+      });
+
   static Future<Map<dynamic, dynamic>> aetherEndpointSuggestion(
     Map<String, Object?> values,
   ) async =>

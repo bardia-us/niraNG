@@ -39,7 +39,7 @@ class SubscriptionRepository internal constructor(
         { readCache(it).text }, writeCache)
 
     private fun localRecords(): List<ServerRecord> = if (!enableLocalAether) emptyList() else localAetherStore.load().map { profile ->
-        ServerRecord("local_aether_${profile.id}",profile.name,"","custom","",0,"","json","custom",emptyMap(),customProfile=profile,origin="local")
+        ServerRecord("local_aether_${profile.id}",profile.name,JSONObject(profile.payload).optString("handshakeVia").takeIf { it.length == 2 }.orEmpty(),"custom","",0,"","json","custom",emptyMap(),customProfile=profile,origin="local")
     }
 
     fun aetherProfile(id: String): Map<String,Any?> = synchronized(lock) {
@@ -90,8 +90,9 @@ class SubscriptionRepository internal constructor(
         snapshot.servers.count { it.id in hidden }
     }
 
-    fun select(serverId: String): Boolean = synchronized(lock) {
+    fun select(serverId: String, expectedSelection: String? = null): Boolean = synchronized(lock) {
         ensureLoaded()
+        if (expectedSelection != null && selectedId() != expectedSelection) return false
         if (snapshot.servers.none { it.id == serverId } || serverId in hiddenIds()) return false
         prefs.edit().putString("selectedServerId", serverId).apply()
         true

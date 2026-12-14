@@ -7,6 +7,9 @@ $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 $source = Join-Path $project 'build/aether-upstream/Aether'
 $pin = 'd58f9d568083129ce2c767c85054021eb3ee6a38'
+if ($Stage -and (Get-Content -Raw (Join-Path $PSScriptRoot 'aether-artifacts.lock.json') | ConvertFrom-Json).aetherCommit -ne $pin) {
+    throw 'Legacy 2.4 staging disabled for this pin. Run tool/stage_aether_release.py.'
+}
 if (!(Test-Path "$source/aether/Cargo.lock")) { throw 'Clone patterniha/Aether v2.4.0 into build/aether-upstream/Aether first' }
 if ((& git -C $source rev-parse HEAD).Trim() -ne $pin) { throw 'Unexpected Aether source revision' }
 $patch = Join-Path $PSScriptRoot 'aether-https-peer.patch'

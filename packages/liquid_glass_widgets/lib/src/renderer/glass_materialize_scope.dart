@@ -102,6 +102,7 @@ class GlassMaterializeScope extends InheritedWidget {
       opacity:
           scope.contentOpacity.clamp(0.0, 1.0) * visibility.clamp(0.0, 1.0),
       child: ImageFiltered(
+        enabled: scope.contentSigma > 0,
         imageFilter: ui.ImageFilter.blur(
           sigmaX: scope.contentSigma,
           sigmaY: scope.contentSigma,

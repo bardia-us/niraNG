@@ -1,4 +1,7 @@
-param([switch]$SkipBuild)
+param(
+    [switch]$SkipBuild,
+    [string]$ReleaseOutputDirectory
+)
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
@@ -15,7 +18,11 @@ if (-not $SkipBuild) {
 }
 
 $output = Join-Path $projectRoot 'build\app\outputs\flutter-apk'
-$releaseOutput = Join-Path $projectRoot "build\releases\v$versionName"
+$releaseOutput = if ($ReleaseOutputDirectory) {
+    $ReleaseOutputDirectory
+} else {
+    Join-Path $projectRoot "build\releases\v$versionName"
+}
 New-Item -ItemType Directory -Path $releaseOutput -Force | Out-Null
 $architectures = @('arm64-v8a', 'armeabi-v7a', 'x86_64')
 foreach ($abi in $architectures) {

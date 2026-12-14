@@ -11,7 +11,7 @@ class AetherOptionsTest {
                 for (value in listOf("", " Alternative.Example. ")) {
                     val args = AetherOptions.parse("""{"carrier":"$carrier","masqueSni":"$value","scan":"turbo"}""")
                         .arguments(File("private"), 10819, 10821, 0, rescan = rescan)
-                    assertEquals(if (value.isBlank()) "chatgpt.com" else "alternative.example", args[args.indexOf("--masque-sni") + 1])
+                    assertEquals(if (value.isBlank()) "auto" else "alternative.example", args[args.indexOf("--masque-sni") + 1])
                     assertEquals("turbo", args[args.indexOf("--scan") + 1])
                     assertTrue("--tls-verify" in args)
                 }
@@ -95,5 +95,38 @@ class AetherOptionsTest {
         assertEquals(emptyList<String>(), AetherOptions.parse("{\"psiphon\":\"only\"}").identityFiles)
         assertEquals(10821, AetherOptions.parse("{\"psiphon\":\"chain\"}").outputPort(10819,10821))
         assertEquals(10819, AetherOptions.parse("{\"psiphon\":\"reverse\"}").outputPort(10819,10821))
+    }
+
+    @Test fun regionalAndNestedArguments() {
+        val options = AetherOptions.parse("""{"handshakeVia":"FI","masqueSni":"One.example, two.example","opener":"stun"}""")
+        assertTrue(options.needsHelper)
+        for (rescan in listOf(true,false)) {
+            val args = options.arguments(File("private"),10819,10821,0,rescan=rescan)
+            assertEquals("FI",args[args.indexOf("--handshake-via")+1])
+            assertEquals("one.example,two.example",args[args.indexOf("--masque-sni")+1])
+            assertEquals("stun",args[args.indexOf("--opener")+1])
+        }
+        assertFalse("--handshake-via" in options.arguments(File("private"),10819,10821,0,registerOnly=true))
+        val gool = AetherOptions.parse("""{"mode":"wireguard-over-masque","nat64":"GB"}""")
+        val args = gool.arguments(File("private"),10819,10821,0)
+        assertEquals("GB",args[args.indexOf("--nat64")+1])
+        for (bad in listOf("""{"handshakeVia":"FI","carrier":"h2"}""","""{"handshakeVia":"DE","ipFamily":"v6"}""",
+            """{"nat64":"GB"}""","""{"masqueSni":"one.example,,two.example"}""")) {
+            assertThrows(IllegalArgumentException::class.java) { AetherOptions.parse(bad) }
+        }
+    }
+
+    @Test fun sharedHistorySurvivesNetworkChangesAndRestarts() {
+        val root = org.json.JSONObject()
+        fun add(value:String, time:Long) = AetherHistory.add(root, org.json.JSONObject().put("endpoint",value),time)
+        add("162.159.199.65:443",1)
+        add("162.159.199.66:443",2)
+        add("162.159.199.65:443",3)
+        add("127.0.0.1:8080",4)
+        add("[2606:4700:100::1]:443",5)
+        for (payload in listOf("""{"carrier":"h2"}""","""{"handshakeVia":"FI","ipFamily":"both"}""","""{"mode":"wireguard"}""")) {
+            val rows = AetherHistory.choices(org.json.JSONObject(root.toString()),AetherOptions.parse(payload))
+            assertEquals(listOf("162.159.199.65:443","162.159.199.66:443"),rows.map { it["endpoint"] })
+        }
     }
 }

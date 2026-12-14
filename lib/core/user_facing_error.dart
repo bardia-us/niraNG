@@ -14,25 +14,32 @@ class UserFacingError {
 
 UserFacingError userFacingError(Object error, {required bool persian}) {
   final code = error is PlatformException ? error.code.toLowerCase() : '';
-  if (error is TimeoutException ||
-      error is SocketException && code == 'timeout' ||
-      code == 'timeout') {
+  if (code == 'service_unavailable') {
+    return _localized(
+      persian,
+      'The niraNG service is unavailable',
+      'Please try again later.',
+      'سرویس نیرا فعلاً در دسترس نیست',
+      'کمی بعد دوباره تلاش کنید.',
+    );
+  }
+  if (error is TimeoutException || code == 'timeout') {
     return _localized(
       persian,
       'Request timed out',
-      'Check your connection and try again. If the service is restricted, turn on a VPN and retry.',
+      'The service did not respond in time. Please try again.',
       'زمان درخواست تمام شد',
-      'اتصال اینترنت را بررسی و دوباره تلاش کنید. اگر دسترسی محدود است، VPN را روشن کنید و Retry بزنید.',
+      'سرویس به‌موقع پاسخ نداد. دوباره تلاش کنید.',
     );
   }
   if (error is SocketException ||
       {'network', 'host_unreachable', 'subscription_network'}.contains(code)) {
     return _localized(
       persian,
-      'Network is unavailable',
-      'Check the internet or try another network. If access to the server is restricted, turn on a VPN and retry.',
-      'اتصال شبکه در دسترس نیست',
-      'اینترنت را بررسی کنید یا با شبکه‌ای دیگر امتحان کنید. اگر سرور محدود است، VPN را روشن و دوباره تلاش کنید.',
+      'Could not reach the service',
+      'Please try again later.',
+      'ارتباط با سرویس برقرار نشد',
+      'کمی بعد دوباره تلاش کنید.',
     );
   }
   if (code == 'outdated') {
@@ -57,9 +64,9 @@ UserFacingError userFacingError(Object error, {required bool persian}) {
     return _localized(
       persian,
       'Subscription could not be loaded',
-      'The link or server response is invalid. Check the subscription and try Update again.',
-      'Subscription بارگذاری نشد',
-      'لینک یا پاسخ سرور معتبر نیست. لینک را بررسی کنید و دوباره Update بزنید.',
+      'The service returned an invalid response. Try updating again later.',
+      'اشتراک به‌روز نشد',
+      'پاسخ سرویس معتبر نبود. کمی بعد دوباره تلاش کنید.',
     );
   }
   if (code.contains('registration') || code.contains('verification')) {

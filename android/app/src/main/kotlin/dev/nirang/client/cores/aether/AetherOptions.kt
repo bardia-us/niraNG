@@ -18,6 +18,9 @@ class AetherOptions private constructor(
     val innerEndpoint: String?,
     val fingerprint: String,
     private val configuredMasqueSni: String,
+    val handshakeVia: String,
+    val nat64: String,
+    val opener: String,
     val keepalive: Int,
     val dns: String,
     val startupTimeoutSeconds: Int,
@@ -38,6 +41,7 @@ class AetherOptions private constructor(
         else -> listOf("aether-masque.toml")
     }
 
+    val needsHelper: Boolean get() = psiphon != "off" || handshakeVia != "off"
     val overMasque: Boolean get() = mode !in setOf("wireguard", "warp-in-warp")
 
     val masqueSni: String?
@@ -66,6 +70,14 @@ class AetherOptions private constructor(
             if (psiphonRegion != "auto") addAll(listOf("--psiphon-region", psiphonRegion))
             if (upstreamPort != 0) addAll(listOf("--upstream", "socks5://127.0.0.1:$upstreamPort"))
             if (overMasque && carrier == "h2") add("--h2")
+            if (!registerOnly && overMasque && psiphon != "only") {
+                if (carrier == "h3") {
+                    add("--h3")
+                    addAll(listOf("--opener", opener))
+                    if (handshakeVia != "off") addAll(listOf("--handshake-via", handshakeVia))
+                }
+                if (mode == "wireguard-over-masque") addAll(listOf("--nat64", nat64))
+            }
             masqueSni?.let { addAll(listOf("--masque-sni", it)) }
             if (overMasque) addAll(AetherFingerprints.profiles.getValue(fingerprint))
             if (mode in setOf("warp-in-warp", "masque-in-masque")) {
@@ -93,7 +105,7 @@ class AetherOptions private constructor(
     companion object {
         private const val DEFAULT_MASQUE_SNI = "chatgpt.com"
         private val domainLabel = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
-        private val KEYS = setOf("mode", "psiphon", "psiphonMode", "psiphonRegion", "scan", "carrier", "ipFamily", "endpoint", "keepalive", "dns", "startupTimeoutSeconds", "outerEndpoint", "innerEndpoint", "fingerprint", "masqueSni", "endpointHistory")
+        private val KEYS = setOf("mode", "psiphon", "psiphonMode", "psiphonRegion", "scan", "carrier", "ipFamily", "endpoint", "keepalive", "dns", "startupTimeoutSeconds", "outerEndpoint", "innerEndpoint", "fingerprint", "masqueSni", "endpointHistory", "handshakeVia", "nat64", "opener")
 
         fun parse(text: String): AetherOptions {
             require(text.toByteArray(Charsets.UTF_8).size <= 8192) { "Aether settings are too large" }
@@ -126,12 +138,24 @@ class AetherOptions private constructor(
             if (mode in setOf("warp-in-warp","masque-in-masque") && outer != null && inner != null) require(outer.substringBeforeLast(':') != inner.substringBeforeLast(':')) { "Hop endpoints must differ" }
             val fingerprint=choice("fingerprint","native",AetherFingerprints.profiles.keys)
             require(mode !in setOf("wireguard","warp-in-warp") || fingerprint == "native") { "TLS fingerprint requires MASQUE" }
-            val masqueHost = string("masqueSni", "").trim().ifEmpty { DEFAULT_MASQUE_SNI }.removeSuffix(".")
-            val labels = masqueHost.split('.')
-            require(masqueHost.length <= 253 && labels.size >= 2 &&
-                labels.all(domainLabel::matches) && labels.last().any { it in 'a'..'z' || it in 'A'..'Z' }) {
-                "MASQUE SNI must be a domain name"
+            val masqueHost = string("masqueSni", DEFAULT_MASQUE_SNI).trim().ifEmpty { "auto" }
+                .split(',').also { require(it.size <= 16) }.joinToString(",") { name ->
+                    val host = name.trim().removeSuffix(".").lowercase()
+                    val labels = host.split('.')
+                    require((host == "auto" && !name.contains('.') && ',' !in string("masqueSni","")) ||
+                        (host.length <= 253 && labels.size >= 2 && labels.all(domainLabel::matches) &&
+                            labels.last().any { it in 'a'..'z' })) { "Invalid MASQUE SNI domain" }
+                    host
+                }
+            val via = choice("handshakeVia", "off", (PsiphonRegions.codes - "auto") + "off")
+            val nat64 = choice("nat64","auto",setOf("auto","off","GB","NL","FI","US"))
+            val opener = choice("opener","auto",setOf("auto","stun","quic-v2","off"))
+            val h3 = carrier == "h3" && mode !in setOf("wireguard","warp-in-warp") && psiphon !in setOf("only","reverse")
+            require(via == "off" || (h3 && string("ipFamily","v4") != "v6" && !(outer ?: endpoint).orEmpty().startsWith("["))) {
+                "Regional handshake requires HTTP/3 and IPv4"
             }
+            require(opener == "auto" || h3) { "Opener requires HTTP/3" }
+            require(nat64 == "auto" || mode == "wireguard-over-masque") { "NAT64 requires Gool" }
             if (json.has("endpointHistory")) {
                 val history=json.get("endpointHistory") as? JSONObject ?: error("Invalid endpoint history")
                 require(history.length() <= 5)
@@ -145,8 +169,8 @@ class AetherOptions private constructor(
             }
             return AetherOptions(mode, psiphon, choice("psiphonMode", "auto", setOf("auto", "cdn", "direct")),
                 choice("psiphonRegion", "auto", PsiphonRegions.codes),
-                choice("scan", "balanced", setOf("turbo", "balanced", "stealth", "ironclad")), carrier,
-                choice("ipFamily", "v4", setOf("v4", "v6", "both")), endpoint, outer, inner, fingerprint, masqueHost.lowercase(),
+                choice("scan", "balanced", setOf("turbo", "balanced", "stealth", "ironclad", "thorough", "verified")).let { if (it == "stealth") "verified" else it }, carrier,
+                choice("ipFamily", "v4", setOf("v4", "v6", "both")), endpoint, outer, inner, fingerprint, masqueHost, via, nat64, opener,
                 integer("keepalive", 5, 5..120), choice("dns", "1.1.1.1", setOf("1.1.1.1", "1.0.0.1")),
                 integer("startupTimeoutSeconds", 180, 30..300))
         }

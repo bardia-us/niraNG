@@ -9,8 +9,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nirang/core/localization/app_strings.dart';
 import 'package:nirang/core/platform/native_models.dart';
 import 'package:nirang/core/theme/app_theme.dart';
+import 'package:nirang/core/widgets/live_liquid_glass.dart';
 import 'package:nirang/core/theme/app_scroll_behavior.dart';
-import 'package:nirang/core/widgets/glass_surface.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:nirang/core/widgets/glass_dialog.dart';
 import 'package:nirang/core/widgets/country_flag_badge.dart';
 import 'package:nirang/features/servers/aether_profile_screen.dart';
@@ -26,22 +27,31 @@ Future<void> _mount(
   WidgetTester tester, {
   ServerInfo? server,
   bool persian = false,
+  bool performance = true,
   double bottomPadding = 0,
-  double keyboardInset = 0,
+  double? keyboardInset,
   double textScale = 1,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
-      overrides: [appControllerProvider.overrideWith(_Controller.new)],
+      overrides: [
+        appControllerProvider.overrideWith(_Controller.new),
+        performanceModeProvider.overrideWithValue(performance),
+      ],
       child: MaterialApp(
         scrollBehavior: const NirangScrollBehavior(reducedEffects: true),
         builder: (context, child) => MediaQuery(
           data: MediaQuery.of(context).copyWith(
             padding: EdgeInsets.only(
-              bottom: keyboardInset > 0 ? 0 : bottomPadding,
+              bottom:
+                  (keyboardInset ?? MediaQuery.viewInsetsOf(context).bottom) > 0
+                  ? 0
+                  : bottomPadding,
             ),
             viewPadding: EdgeInsets.only(bottom: bottomPadding),
-            viewInsets: EdgeInsets.only(bottom: keyboardInset),
+            viewInsets: keyboardInset == null
+                ? null
+                : EdgeInsets.only(bottom: keyboardInset),
             textScaler: TextScaler.linear(textScale),
           ),
           child: child!,
@@ -95,6 +105,13 @@ void main() {
               },
             };
           }
+          if (call.method == 'getAetherEndpointSuggestion')
+            return {
+              'candidates': [
+                {'endpoint': '162.159.199.65:443'},
+                {'endpoint': '162.159.199.66:443'},
+              ],
+            };
           if (call.method == 'saveAetherProfile') return [];
           if (call.method == 'renewAetherIdentity') {
             return {'state': 'prepared'};
@@ -111,6 +128,40 @@ void main() {
   tearDown(
     () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null),
+  );
+
+  testWidgets(
+    'regional mode, multi-SNI and a saved endpoint reach the profile',
+    (tester) async {
+      await _mount(tester);
+      Future<void> choose(String key, String text) async {
+        await _reveal(tester, key);
+        await tester.tap(find.byKey(ValueKey(key)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(text).last);
+        await tester.pumpAndSettle();
+      }
+
+      await choose('aether-carrier', 'HTTP/3');
+      await choose('aether-handshakeVia', 'Austria');
+      await choose('aether-history', '162.159.199.66:443');
+      await _reveal(tester, 'aether-masque-sni');
+      await tester.enterText(
+        find.byKey(const ValueKey('aether-masque-sni')),
+        'one.example, two.example',
+      );
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('aether-save')));
+      await tester.pumpAndSettle();
+      final values =
+          (calls.singleWhere((c) => c.method == 'saveAetherProfile').arguments
+                  as Map)['values']
+              as Map;
+      expect(values['handshakeVia'], 'AT');
+      expect(values['endpoint'], '162.159.199.66:443');
+      expect(values['masqueSni'], 'one.example, two.example');
+    },
   );
 
   testWidgets('editable MASQUE SNI and Turbo reach draft scan and save', (
@@ -235,6 +286,42 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'focused MASQUE SNI stays visible above the footer and keyboard',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 640);
+      addTearDown(tester.view.reset);
+      await _mount(tester, persian: true);
+      const key = 'aether-masque-sni';
+      await _reveal(tester, key);
+      final field = find.byKey(const ValueKey(key));
+      await tester.showKeyboard(field);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 320);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, 'custom.example.org');
+      await tester.pumpAndSettle();
+
+      final list = find.byType(ListView);
+      final save = find.byKey(const ValueKey('aether-save'));
+      expect(tester.getRect(list).bottom, lessThan(tester.getRect(save).top));
+      expect(tester.getRect(field).bottom, lessThan(tester.getRect(save).top));
+      expect(field.hitTestable(), findsOneWidget);
+      expect(find.text('custom.example.org'), findsOneWidget);
+      final scroll = tester.state<ScrollableState>(
+        find.byType(Scrollable).first,
+      );
+      final initialOffset = scroll.position.pixels;
+      await tester.dragFrom(
+        tester.getRect(list).bottomCenter - const Offset(0, 18),
+        const Offset(0, -85),
+      );
+      await tester.pumpAndSettle();
+      expect(scroll.position.pixels, greaterThan(initialOffset));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final keyboard in [0.0, 240.0]) {
     testWidgets('compact RTL Save clears navigation/keyboard inset $keyboard', (
       tester,
@@ -352,7 +439,57 @@ void main() {
     expect(find.text('Enter an IP:port or [IPv6]:port.'), findsOneWidget);
   });
 
-  testWidgets('editor header uses settings frosted transparency', (
+  testWidgets('drag keeps header haze and compact translucent footer', (
+    tester,
+  ) async {
+    liveGlassReadyListenable.value = true;
+    addTearDown(() => liveGlassReadyListenable.value = false);
+    await _mount(tester, performance: false);
+    void expectLiveHeader() {
+      expect(find.byType(glass.ProgressiveBlur), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('aether-header-fade')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsNothing,
+      );
+      final button = tester.widget<glass.GlassButton>(
+        find.byKey(const ValueKey('aether-glass-back')),
+      );
+      expect(button.style, glass.GlassButtonStyle.filled);
+      expect(button.useOwnLayer, isTrue);
+      expect(button.quality, glass.GlassQuality.premium);
+    }
+
+    expectLiveHeader();
+    final drag = await tester.startGesture(const Offset(145, 395));
+    await drag.moveBy(const Offset(0, -85));
+    await tester.pump();
+    expectLiveHeader();
+    final header = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('aether-header-fade')),
+    );
+    final fade =
+        (header.decoration as BoxDecoration).gradient! as LinearGradient;
+    expect(fade.colors.take(3).map((c) => c.a), everyElement(1.0));
+    expect(
+      fade.colors.map((c) => c.a),
+      orderedEquals((fade.colors.map((c) => c.a).toList()..sort()).reversed),
+    );
+    expect(fade.colors.last.a, 0);
+    final footer = tester.widget<DecoratedBox>(
+      find.byKey(const ValueKey('aether-compact-footer')),
+    );
+    final decoration = footer.decoration as BoxDecoration;
+    expect(decoration.color!.a, lessThan(.6));
+    expect(decoration.border, isNotNull);
+    await drag.up();
+    await tester.pumpAndSettle();
+    expect(find.byType(BackButtonIcon).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('performance editor keeps the painted haze without blur', (
     tester,
   ) async {
     await _mount(tester);
@@ -360,9 +497,20 @@ void main() {
     expect(scaffold.extendBodyBehindAppBar, isTrue);
     final appbar = tester.widget<AppBar>(find.byType(AppBar));
     expect(appbar.backgroundColor, Colors.transparent);
-    final frost = appbar.flexibleSpace! as FrostedSurface;
-    expect(frost.sigma, 8);
-    expect(frost.tintAlpha, .45);
+    expect(appbar.clipBehavior, Clip.none);
+    final fade = find.byKey(const ValueKey('aether-header-fade'));
+    final box = tester.widget<DecoratedBox>(fade).decoration as BoxDecoration;
+    final gradient = box.gradient! as LinearGradient;
+    expect(gradient.colors.last.a, 0);
+    expect(gradient.colors.take(3).map((c) => c.a), everyElement(1.0));
+    expect(gradient.colors[3].a, inExclusiveRange(0, 1));
+    expect(
+      tester.getRect(fade).bottom,
+      greaterThan(tester.getRect(find.byType(AppBar)).bottom),
+    );
+    expect(find.byType(BackButtonIcon), findsOneWidget);
+    expect(find.byType(glass.ProgressiveBlur), findsNothing);
+    expect(find.byKey(const ValueKey('aether-footer-blur')), findsNothing);
   });
 
   testWidgets(
@@ -450,7 +598,7 @@ void main() {
       (call) => call.method == 'saveAetherProfile',
     );
     expect((saved.arguments as Map)['id'], isNull);
-    expect(((saved.arguments as Map)['values'] as Map)['scan'], 'stealth');
+    expect(((saved.arguments as Map)['values'] as Map)['scan'], 'verified');
   });
 
   testWidgets('leaving during key renewal cancels its native preparation', (

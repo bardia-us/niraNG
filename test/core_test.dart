@@ -478,7 +478,7 @@ void main() {
       persian: false,
     );
 
-    expect(error.combined, contains('Network is unavailable'));
+    expect(error.combined, contains('Could not reach the service'));
     expect(error.combined, isNot(contains('neovip.ir')));
     expect(error.combined, isNot(contains('SocketException')));
   });
@@ -489,8 +489,8 @@ void main() {
       persian: true,
     );
 
-    expect(error.combined, contains('Subscription'));
-    expect(error.combined, contains('لینک'));
+    expect(error.combined, contains('اشتراک'));
+    expect(error.combined, contains('پاسخ سرویس'));
     expect(error.combined, isNot(contains('raw parser stack')));
   });
 

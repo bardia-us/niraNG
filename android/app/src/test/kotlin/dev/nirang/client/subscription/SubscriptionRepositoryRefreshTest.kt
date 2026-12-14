@@ -16,6 +16,50 @@ class SubscriptionRepositoryRefreshTest {
     @get:Rule val temporary = TemporaryFolder()
 
     @Test
+    fun `an older failed switch cannot roll back a newer selection`() {
+        val fixture = Fixture(temporary.newFolder())
+        val repo = fixture.repository(localAether = true)
+        val (original, pending, latest) = repo.visibleServerIds()
+        assertTrue(repo.select(pending))
+        assertTrue(repo.select(latest))
+        assertFalse(repo.select(original, expectedSelection = pending))
+        assertEquals(latest, repo.selectedId())
+        assertTrue(repo.select(original, expectedSelection = latest))
+        assertEquals(original, repo.selectedId())
+    }
+
+    @Test
+    fun `selecting cached servers persists during a stalled refresh`() {
+        val fixture = Fixture(temporary.newFolder())
+        val waiting = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val repo = fixture.repository(localAether = true, beforeFetch = {
+            waiting.countDown()
+            check(resume.await(10, TimeUnit.SECONDS))
+            throw IOException("Offline")
+        })
+        val choices = repo.visibleServerIds()
+        assertTrue(choices.size >= 2)
+        val threads = Executors.newFixedThreadPool(2)
+        try {
+            val refresh = threads.submit { assertThrows(IOException::class.java) { repo.refresh() } }
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
+            threads.submit {
+                for (id in choices) {
+                    assertTrue(repo.select(id))
+                    assertEquals(id, repo.safeServers().single { it["selected"] == true }["id"])
+                }
+            }.get(2, TimeUnit.SECONDS)
+            resume.countDown()
+            refresh.get(5, TimeUnit.SECONDS)
+            assertEquals(choices.last(), fixture.repository(localAether = true).selectedId())
+        } finally {
+            resume.countDown()
+            threads.shutdownNow()
+        }
+    }
+
+    @Test
     fun `startup can read cached servers while a refresh waits for the network`() {
         val fixture = Fixture(temporary.newFolder())
         val id = fixture.repository().refresh().servers.single().id

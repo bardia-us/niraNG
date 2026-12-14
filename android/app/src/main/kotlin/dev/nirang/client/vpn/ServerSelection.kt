@@ -9,7 +9,9 @@ object ServerSelection {
         queueSwitch: (String) -> Unit,
         validateCandidate: () -> Unit = {},
     ) {
-        validateCandidate()
+        // A disconnected tap is a local choice. The service validates the
+        // full profile on Connect. Only a live switch risks a working tunnel.
+        if (requiresSwitch) validateCandidate()
         // Requested configuration and verified live connection are different
         // states. Publish the choice before the restart queue touches Xray.
         persist(id)

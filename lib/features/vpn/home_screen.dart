@@ -45,7 +45,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           connection: app?.connection ?? const ConnectionInfo(),
           usage: app?.usage ?? const SubscriptionUsage(),
           configured: app?.subscriptionConfigured ?? false,
-          error: app?.subscriptionError,
         );
       }),
     );
@@ -54,7 +53,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       connection: view.connection,
       usage: view.usage,
       subscriptionConfigured: view.configured,
-      subscriptionError: view.error,
     );
     final controller = ref.read(appControllerProvider.notifier);
     return RefreshIndicator(
@@ -81,13 +79,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 reducedEffects: MediaQuery.disableAnimationsOf(context),
               ),
             ),
-            if (app.subscriptionError != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                app.subscriptionError!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            ],
             const SizedBox(height: 12),
             _SubscriptionSection(usage: app.usage),
             const SizedBox(height: 12),
@@ -298,6 +289,15 @@ class _ConnectionCard extends StatelessWidget {
                   child: _CompactMetric(
                     icon: Icons.network_ping_rounded,
                     label: context.s('ping'),
+                    valueColor:
+                        const {
+                          'failed',
+                          'timeout',
+                          'testing',
+                          'unavailable',
+                        }.contains(selected.status)
+                        ? null
+                        : slowPingColor(context, selected.ping),
                     value: switch (selected.status) {
                       'testing' => context.s('testing'),
                       'timeout' => context.s('timeout'),
@@ -333,6 +333,9 @@ class _ConnectionAction extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         LiquidConnectButton(
+          activeTint: connection.isConnected
+              ? context.semanticColors.success
+              : null,
           onPressed:
               connection.isConnected || connection.trafficBlocked || canCancel
               ? () => _perform(context, controller.disconnect)
@@ -407,6 +410,7 @@ class _CompactMetric extends StatelessWidget {
     required this.value,
     this.onTap,
     this.subtitle,
+    this.valueColor,
     this.fitValue = false,
     this.busy = false,
   });
@@ -416,6 +420,7 @@ class _CompactMetric extends StatelessWidget {
   final String value;
   final VoidCallback? onTap;
   final String? subtitle;
+  final Color? valueColor;
   final bool fitValue;
   final bool busy;
 
@@ -469,7 +474,9 @@ class _CompactMetric extends StatelessWidget {
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(
                       value,
-                      style: Theme.of(context).textTheme.labelLarge,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelLarge?.copyWith(color: valueColor),
                     ),
                   )
                 else
@@ -477,7 +484,9 @@ class _CompactMetric extends StatelessWidget {
                     value,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelLarge,
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelLarge?.copyWith(color: valueColor),
                   ),
                 if (subtitle?.trim().isNotEmpty == true) ...[
                   const SizedBox(height: 2),

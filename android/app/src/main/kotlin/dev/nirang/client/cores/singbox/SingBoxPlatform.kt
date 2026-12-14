@@ -223,6 +223,7 @@ internal class SingBoxPlatform(
     }
 
     override fun underNetworkExtension() = false
+    override fun underAppStore() = false
     override fun includeAllNetworks() = false
     override fun readWIFIState(): WIFIState? = null
     override fun clearDNSCache() = Unit

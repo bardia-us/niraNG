@@ -246,7 +246,7 @@ class NativeSettings {
     this.remoteDns = 'https://dns.google/dns-query',
     this.directDnsEnabled = false,
     this.dnsParallelQuery = false,
-    this.dnsServeStale = false,
+    this.dnsServeStale = true,
     this.dnsValidateRegion = false,
     this.directDns = '',
     this.vpnDns = '1.1.1.1',
@@ -310,7 +310,7 @@ class NativeSettings {
     remoteDns: '${map['remoteDns'] ?? 'https://dns.google/dns-query'}',
     directDnsEnabled: map['directDnsEnabled'] == true,
     dnsParallelQuery: map['dnsParallelQuery'] == true,
-    dnsServeStale: map['dnsServeStale'] == true,
+    dnsServeStale: map['dnsServeStale'] != false,
     dnsValidateRegion: map['dnsValidateRegion'] == true,
     directDns: '${map['directDns'] ?? ''}',
     vpnDns: '${map['vpnDns'] ?? '1.1.1.1'}',
@@ -562,7 +562,6 @@ class AppSnapshot {
     this.telegramEligible = false,
     this.telegramStage = 'first',
     this.hasCompletedPing = false,
-    this.subscriptionError,
     this.isRefreshing = false,
     this.isPinging = false,
     this.deletedServerCount = 0,
@@ -585,7 +584,6 @@ class AppSnapshot {
   final String telegramStage;
   // Session-local: cached server latency is not a newly completed ping.
   final bool hasCompletedPing;
-  final String? subscriptionError;
   final bool isRefreshing;
   final bool isPinging;
   final int deletedServerCount;
@@ -614,8 +612,6 @@ class AppSnapshot {
     bool? telegramEligible,
     String? telegramStage,
     bool? hasCompletedPing,
-    String? subscriptionError,
-    bool clearSubscriptionError = false,
     bool? isRefreshing,
     bool? isPinging,
     int? deletedServerCount,
@@ -639,9 +635,6 @@ class AppSnapshot {
     telegramEligible: telegramEligible ?? this.telegramEligible,
     telegramStage: telegramStage ?? this.telegramStage,
     hasCompletedPing: hasCompletedPing ?? this.hasCompletedPing,
-    subscriptionError: clearSubscriptionError
-        ? null
-        : subscriptionError ?? this.subscriptionError,
     isRefreshing: isRefreshing ?? this.isRefreshing,
     isPinging: isPinging ?? this.isPinging,
     deletedServerCount: deletedServerCount ?? this.deletedServerCount,

@@ -41,6 +41,7 @@ class _NativeFixture {
   String? feedbackMode;
   Future<void> Function()? beforeReorder;
   Future<void> Function()? beforeSelect;
+  Future<void> Function()? beforeRefresh;
   Future<void> Function()? beforeConnect;
   Future<void> Function()? beforeDisconnect;
   bool feedbackFails = false;
@@ -74,6 +75,10 @@ class _NativeFixture {
             'logs': <Object?>[],
             'subscriptionConfigured': true,
           };
+        case 'refreshSubscription':
+          final response = snapshot();
+          await beforeRefresh?.call();
+          return {'servers': response};
         case 'reorderServers':
           mutations.add('reorder');
           final ids = List<String>.from((call.arguments as Map)['ids'] as List);
@@ -154,6 +159,79 @@ List<String> _ids(ProviderContainer container) =>
     _state(container).servers.map((server) => server.id).toList();
 
 void main() {
+  testWidgets('latest tap is visible while an older selection is pending', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final native = _NativeFixture()..beforeSelect = () => pending.future;
+    final container = await native.initialize(tester);
+    final controller = container.read(appControllerProvider.notifier);
+    final first = controller.selectServer('b');
+    await tester.pump();
+    final second = controller.selectServer('a');
+    final last = controller.selectServer('c');
+    await native.ping(tester, 'c', 19);
+    expect(_state(container).selectedServer!.id, 'c');
+    pending.complete();
+    await Future.wait([first, second, last]);
+    expect(native.mutations, ['select', 'select']);
+    expect(_state(container).selectedServer!.id, 'c');
+    expect(native.servers.singleWhere((s) => s['selected'] == true)['id'], 'c');
+  });
+
+  testWidgets('late refresh cannot undo a more recent selection', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final native = _NativeFixture()..beforeRefresh = () => pending.future;
+    final container = await native.initialize(tester);
+    final controller = container.read(appControllerProvider.notifier);
+    final refresh = controller.refreshSubscription();
+    await tester.pump();
+    await controller.selectServer('b');
+    pending.complete();
+    await refresh;
+    expect(_state(container).selectedServer!.id, 'b');
+    await tester.pump(const Duration(seconds: 4));
+  });
+
+  testWidgets('failed latest selection restores the last accepted server', (
+    tester,
+  ) async {
+    final pending = Completer<void>();
+    final native = _NativeFixture()..beforeSelect = () => pending.future;
+    final container = await native.initialize(tester);
+    final controller = container.read(appControllerProvider.notifier);
+    final first = controller.selectServer('b');
+    await tester.pump();
+    native.beforeSelect = () async => throw PlatformException(code: 'invalid');
+    final last = controller.selectServer('c');
+    expect(_state(container).selectedServer!.id, 'c');
+    pending.complete();
+    await first;
+    await expectLater(last, throwsA(isA<PlatformException>()));
+    expect(_state(container).selectedServer!.id, 'b');
+  });
+
+  testWidgets('unavailable API produces one temporary service notice', (
+    tester,
+  ) async {
+    final native = _NativeFixture()
+      ..beforeRefresh = () async =>
+          throw PlatformException(code: 'service_unavailable');
+    final container = await native.initialize(tester);
+    await container.read(appControllerProvider.notifier).refreshSubscription();
+    expect(_state(container).isRefreshing, isFalse);
+    expect(_state(container).notice!.message, contains('service'));
+    expect(
+      _state(container).notice!.message,
+      isNot(contains('your connection')),
+    );
+    await tester.pump(const Duration(seconds: 4));
+    expect(_state(container).notice, isNull);
+    expect(_state(container).selectedServer!.id, 'a');
+  });
+
   testWidgets('latency sorting survives selecting another server', (
     tester,
   ) async {

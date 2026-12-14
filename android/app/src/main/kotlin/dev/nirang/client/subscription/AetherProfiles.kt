@@ -17,25 +17,18 @@ internal object AetherProfiles {
         }
         return config.keys().asSequence().associateWith { value(config.get(it)) }
     }
-    private const val MASQUE_PRESET = "aether://?protocol=masque&scan=balanced&ip=both&transport=h2&psiphon_mode=auto"
-    private const val LEGACY_PRESET = "aether://?protocol=wg-over-masque&scan=balanced&ip=v4&transport=h2&outer=162.159.199.65%3A443&psiphon_mode=auto"
     private val allowed = setOf("protocol","scan","ip","transport","outer","psiphon","psiphon_mode","inner","fp","fingerprint")
-    fun irancellPreset(): CustomProfile = fromUri("aether://?protocol=wg&ip=v4&psiphon=off","builtin_wireguard_irancell","WireGuard | Irancell")
+    fun irancellPreset(): CustomProfile =
+        fromUri("aether://?protocol=wg&ip=v4&psiphon=off","builtin_wireguard_irancell","WireGuard · ایرانسل")
+
+    // Keep the original stable ID to preserve selection and ordering on upgrade.
     fun defaults(): List<CustomProfile> = listOf(
-        fromUri("$MASQUE_PRESET&psiphon=chain","builtin_aether_psiphon","Aether · Psiphon"),
-        fromUri("$MASQUE_PRESET&psiphon=off","builtin_aether_plain","Aether"),
+        fromJson("""{"mode":"masque","carrier":"h3","handshakeVia":"FI","masqueSni":"tgju.org","ipFamily":"v4","scan":"balanced","fingerprint":"native","psiphon":"off"}""",
+            "builtin_aether_psiphon","Aether · HTTP/3"),
+        fromJson("""{"mode":"masque","carrier":"h2","masqueSni":"grok.com","ipFamily":"v4","scan":"balanced","fingerprint":"native","psiphon":"off"}""",
+            "builtin_aether_plain","Aether"),
         irancellPreset(),
     )
-
-    fun upgradeUneditedPreset(profile: CustomProfile): CustomProfile {
-        val (placement, name) = when (profile.id) {
-            "builtin_aether_psiphon" -> "chain" to "Aether · Psiphon"
-            "builtin_aether_plain" -> "off" to "Aether"
-            else -> return profile
-        }
-        if (profile != fromUri("$LEGACY_PRESET&psiphon=$placement", profile.id, name)) return profile
-        return fromUri("$MASQUE_PRESET&psiphon=$placement", profile.id, name)
-    }
 
     fun fromUri(raw: String, id: String = UUID.randomUUID().toString(), name: String? = null): CustomProfile {
         require(raw.length <= 16384) { "Aether link is too large" }

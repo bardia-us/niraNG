@@ -24,6 +24,7 @@ class VpnRestartCoordinatorHostTest {
         SubscriptionRepository.servers["edited"] = Target("edited","edited",Profile("aether","""{"psiphon":"only","startupTimeoutSeconds":30}"""))
         SubscriptionRepository.servers["newest"] = Target("newest","newest")
         SubscriptionRepository.onSelect = null
+        SubscriptionRepository.selected = "old"
         NirangVpnService.activeId = "old"
         NirangVpnService.starts.clear();NirangVpnService.stops.clear();NirangVpnService.stopHook = null
         AetherSession.prepareHook = null;AetherSession.stopHook = null
@@ -65,6 +66,7 @@ class VpnRestartCoordinatorHostTest {
     }
     @Test fun `invalid profile retains real service identity instead of queued UI selection`() {
         ConnectionPreflight.rejected = "edited"
+        assertTrue(SubscriptionRepository(context).select("edited"))
         assertTrue(VpnRestartCoordinator.request(context,"edited"))
         await { ConnectionStore.state() == ConnectionState.CONNECTED }
         assertEquals("old",ConnectionStore.snapshot()["serverId"])

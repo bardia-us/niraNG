@@ -97,7 +97,7 @@ object VpnRestartCoordinator {
                     }
                 } catch (_:Throwable) {
                     if(!isCurrent(request)) continue
-                    rollbackSelection(repository,request.previousServerId)
+                    rollbackSelection(repository, request)
                     val previous=request.previousServerId?.let(repository::server)
                     if(previous != null && (dev.nirang.client.xray.XrayCore.isRunning() || dev.nirang.client.cores.singbox.NativeSingBox.isRunning())) {
                         ConnectionStore.transition(ConnectionState.CONNECTED,previous.id,previous.name,"Profile rejected; current connection was retained")
@@ -149,10 +149,10 @@ object VpnRestartCoordinator {
                 } else START_TIMEOUT_MS
                 when (waitForStart(request, selectedTarget.id,timeout)) {
                     StartResult.CONNECTED -> SafeLog.info(context, "VPN service restarted")
-                    StartResult.FAILED -> rollbackSelection(repository, request.previousServerId)
+                    StartResult.FAILED -> rollbackSelection(repository, request)
                     StartResult.CANCELLED -> Unit
                     StartResult.TIMED_OUT -> {
-                        rollbackSelection(repository, request.previousServerId)
+                        rollbackSelection(repository, request)
                         fail(context, "VPN service did not reconnect in time")
                         NirangVpnService.stopPreservingError(context)
                     }
@@ -202,10 +202,12 @@ object VpnRestartCoordinator {
 
     private fun isCurrent(request: Request): Boolean = isCurrentGeneration(request.generation)
 
-    private fun rollbackSelection(repository: SubscriptionRepository, previousServerId: String?) {
-        if (previousServerId != null && repository.server(previousServerId) != null) {
-            repository.select(previousServerId)
-            NativeEvents.emit("servers", repository.safeServers())
+    private fun rollbackSelection(repository: SubscriptionRepository, request: Request) {
+        val previous = request.previousServerId ?: return
+        synchronized(operationLock) {
+            if (isCurrent(request) && repository.select(previous, expectedSelection = request.serverId)) {
+                NativeEvents.emit("servers", repository.safeServers())
+            }
         }
     }
 

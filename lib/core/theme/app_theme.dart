@@ -276,3 +276,10 @@ abstract final class NirangVisualEffects {
     return theme.colorScheme.surface.withValues(alpha: alpha);
   }
 }
+
+/// Use the warning colour only for measured results. Failed probes use the
+/// existing error presentation and have no numeric latency.
+Color? slowPingColor(BuildContext context, int? milliseconds) =>
+    milliseconds != null && milliseconds > 250
+    ? context.semanticColors.warning
+    : null;

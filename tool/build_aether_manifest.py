@@ -16,6 +16,8 @@ def sha(path):
 
 
 def main():
+    if json.loads((ROOT / "tool/aether-artifacts.lock.json").read_text())["aetherCommit"] != PIN:
+        raise SystemExit("Legacy 2.4 staging disabled for this pin. Run tool/stage_aether_release.py.")
     parser = argparse.ArgumentParser()
     parser.add_argument("--abis", nargs="+", choices=list(MACHINES), default=list(MACHINES))
     args = parser.parse_args()

@@ -281,8 +281,16 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    final Widget triggerChild = widget.triggerBuilder != null
+        ? widget.triggerBuilder!(context, _toggleMenu)
+        : GestureDetector(
+            onTap: _toggleMenu,
+            child: widget.trigger,
+          );
+
     return AnimatedBuilder(
       animation: _morphController.animation,
+      child: triggerChild,
       builder: (context, child) {
         final rawValue = _morphController.value;
 
@@ -321,7 +329,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         final tw = _triggerSize?.width ?? 44.0;
         final th = _triggerSize?.height ?? 44.0;
         final menuWidth = widget.menuWidth;
-        final menuHeight = _calculateMenuHeight();
+        final menuHeight = isHandoff ? _calculateMenuHeight() : th;
         final dxMag = (menuWidth - tw) / 2.0;
         final dyMag = (menuHeight - th) / 2.0;
         final finalDx = -_morphAlignment.x * dxMag;
@@ -339,13 +347,6 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         // tactile sensation of liquid absorption.
         final double impactScale =
             isHandoff ? (1.0 + rawValue * 0.35).clamp(0.88, 1.0) : 1.0;
-
-        final Widget triggerChild = widget.triggerBuilder != null
-            ? widget.triggerBuilder!(context, _toggleMenu)
-            : GestureDetector(
-                onTap: _toggleMenu,
-                child: widget.trigger,
-              );
 
         // Composed with any enclosing scope rather than replacing it. The
         // scope is unconditional so the trigger's element survives a menu
@@ -369,7 +370,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
                     outer?.contentOpacity == 0.0),
             child: IgnorePointer(
               ignoring: isMenuBlocking,
-              child: triggerChild,
+              child: child!,
             ),
           ),
         );
@@ -945,84 +946,87 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
         Positioned.fill(
           child: Opacity(
             opacity: overlayOpacity,
-            child: AdaptiveLiquidGlassLayer(
-              settings: effectiveSettings,
-              quality: effectiveQuality,
-              blendAmount: state.blend,
-              platformViewBackdrop: widget.platformViewBackdrop,
-              child: Builder(
-                builder: (context) {
-                  final blobStack = Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      // ─── Blob A: Trigger Ghost ─────────────────────────────
-                      // Stays perfectly centered on the trigger, BUT absorbs the
-                      // closing momentum (pushDx/pushDy) to bounce when slammed.
-                      // Shrinks to 0 scale over the first 40% of the animation to
-                      // smoothly break the liquid bridge.
-                      // Blob A is the spawn blob; under morphFromZero there is no trigger to ghost.
-                      // For standard/minimal quality, Blob A is suppressed during close so only
-                      // the single collapsing menu container is visible (preventing double-button overlap).
-                      if (!widget.morphFromZero &&
-                          (!_morphController.isClosing || isPremium))
-                        Positioned(
-                          left: _triggerOverlayPosition.dx +
-                              _followOffset.dx +
-                              state.pushDx,
-                          top: _triggerOverlayPosition.dy +
-                              _followOffset.dy +
-                              state.pushDy,
-                          child: Transform.scale(
-                            scale: state.anchorScale,
-                            child: GlassContainer(
-                              useOwnLayer: false,
-                              settings: effectiveSettings,
-                              quality: effectiveQuality,
-                              platformViewBackdrop: widget.platformViewBackdrop,
-                              width: tw,
-                              height: th,
-                              shape: LiquidRoundedRectangle(
-                                borderRadius: _triggerBorderRadius ??
-                                    _triggerSize!.shortestSide / 2.0,
+            child: RepaintBoundary(
+              child: AdaptiveLiquidGlassLayer(
+                settings: effectiveSettings,
+                quality: effectiveQuality,
+                blendAmount: state.blend,
+                platformViewBackdrop: widget.platformViewBackdrop,
+                child: Builder(
+                  builder: (context) {
+                    final blobStack = Stack(
+                      clipBehavior: Clip.none,
+                      children: [
+                        // ─── Blob A: Trigger Ghost ─────────────────────────────
+                        // Stays perfectly centered on the trigger, BUT absorbs the
+                        // closing momentum (pushDx/pushDy) to bounce when slammed.
+                        // Shrinks to 0 scale over the first 40% of the animation to
+                        // smoothly break the liquid bridge.
+                        // Blob A is the spawn blob; under morphFromZero there is no trigger to ghost.
+                        // For standard/minimal quality, Blob A is suppressed during close so only
+                        // the single collapsing menu container is visible (preventing double-button overlap).
+                        if (!widget.morphFromZero &&
+                            (!_morphController.isClosing || isPremium))
+                          Positioned(
+                            left: _triggerOverlayPosition.dx +
+                                _followOffset.dx +
+                                state.pushDx,
+                            top: _triggerOverlayPosition.dy +
+                                _followOffset.dy +
+                                state.pushDy,
+                            child: Transform.scale(
+                              scale: state.anchorScale,
+                              child: GlassContainer(
+                                useOwnLayer: false,
+                                settings: effectiveSettings,
+                                quality: effectiveQuality,
+                                platformViewBackdrop:
+                                    widget.platformViewBackdrop,
+                                width: tw,
+                                height: th,
+                                shape: LiquidRoundedRectangle(
+                                  borderRadius: _triggerBorderRadius ??
+                                      _triggerSize!.shortestSide / 2.0,
+                                ),
                               ),
                             ),
                           ),
-                        ),
 
-                      // ── Blob B: Menu Body ───────────────────────────────────
-                      // Its center travels diagonally relative to the trigger.
-                      // By scaling the x/y offsets with the width/height curves,
-                      // its edges stay perfectly pinned while it grows!
-                      Positioned(
-                        left: blobBLeft,
-                        top: blobBTop,
-                        child: IgnorePointer(
-                          ignoring: clampedValue < 0.8,
-                          child: _buildMorphingContainer(
-                            state,
-                            clampedValue,
-                            currentWidth,
-                            currentHeight,
-                            currentRadius,
+                        // ── Blob B: Menu Body ───────────────────────────────────
+                        // Its center travels diagonally relative to the trigger.
+                        // By scaling the x/y offsets with the width/height curves,
+                        // its edges stay perfectly pinned while it grows!
+                        Positioned(
+                          left: blobBLeft,
+                          top: blobBTop,
+                          child: IgnorePointer(
+                            ignoring: clampedValue < 0.8,
+                            child: _buildMorphingContainer(
+                              state,
+                              clampedValue,
+                              currentWidth,
+                              currentHeight,
+                              currentRadius,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
-                  );
+                      ],
+                    );
 
-                  // Only wrap in LiquidGlassBlendGroup when the parent
-                  // AdaptiveLiquidGlassLayer has provided an
-                  // InheritedGeometryRenderLink (i.e. a full LiquidGlassLayer
-                  // is in the tree). In minimal / platformViewBackdrop mode
-                  // that layer is skipped, so the blend group must be too
-                  // (issue #214).
-                  return useBlendGroup
-                      ? LiquidGlassBlendGroup(
-                          blend: state.blend,
-                          child: blobStack,
-                        )
-                      : blobStack;
-                },
+                    // Only wrap in LiquidGlassBlendGroup when the parent
+                    // AdaptiveLiquidGlassLayer has provided an
+                    // InheritedGeometryRenderLink (i.e. a full LiquidGlassLayer
+                    // is in the tree). In minimal / platformViewBackdrop mode
+                    // that layer is skipped, so the blend group must be too
+                    // (issue #214).
+                    return useBlendGroup
+                        ? LiquidGlassBlendGroup(
+                            blend: state.blend,
+                            child: blobStack,
+                          )
+                        : blobStack;
+                  },
+                ),
               ),
             ),
           ),
@@ -1130,6 +1134,18 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
           chromaticAberration: 0.0,
         );
 
+    // All rows have the same opacity and scale. Compose the fade once,
+    // keeping each scale centred on its own row and the original hit areas.
+    final itemOpacity = _morphController.isClosing
+        ? ((clampedValue - 0.85) / 0.15).clamp(0.0, 1.0)
+        : ((clampedValue - 0.25) / 0.45).clamp(0.0, 1.0);
+    final itemScale = lerpDouble(
+      0.7,
+      1.0,
+      Curves.easeOut.transform(
+        ((clampedValue - 0.25) / 0.75).clamp(0.0, 1.0),
+      ),
+    )!;
     final glassContent = LiquidStretch(
       stretch: widget.stretch,
       interactionScale: widget.interactionScale,
@@ -1301,46 +1317,33 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
                                   physics: _isScrollable
                                       ? const ClampingScrollPhysics() // iOS-style
                                       : const NeverScrollableScrollPhysics(),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      const SizedBox(height: 12), // Top padding
-                                      ..._buildWrappedItems()
-                                          .asMap()
-                                          .entries
-                                          .expand((entry) {
-                                        final itemOpacity =
-                                            _morphController.isClosing
-                                                ? ((clampedValue - 0.85) / 0.15)
-                                                    .clamp(0.0, 1.0)
-                                                : ((clampedValue - 0.25) / 0.45)
-                                                    .clamp(0.0, 1.0);
-                                        final itemScale = lerpDouble(
-                                          0.7,
-                                          1.0,
-                                          Curves.easeOut.transform(
-                                            ((clampedValue - 0.25) / 0.75)
-                                                .clamp(0.0, 1.0),
-                                          ),
-                                        )!;
-                                        return [
-                                          Opacity(
-                                            opacity: itemOpacity,
-                                            child: Transform.scale(
+                                  child: Opacity(
+                                    opacity: itemOpacity,
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        const SizedBox(
+                                            height: 12), // Top padding
+                                        ..._buildWrappedItems()
+                                            .asMap()
+                                            .entries
+                                            .expand((entry) {
+                                          return [
+                                            Transform.scale(
                                               scale: itemScale,
                                               child: entry.value,
                                             ),
-                                          ),
-                                          if (entry.key <
-                                              widget.items.length - 1)
-                                            const SizedBox(height: 2),
-                                        ];
-                                      }),
-                                      const SizedBox(
-                                          height: 12), // Bottom padding
-                                    ],
+                                            if (entry.key <
+                                                widget.items.length - 1)
+                                              const SizedBox(height: 2),
+                                          ];
+                                        }),
+                                        const SizedBox(
+                                            height: 12), // Bottom padding
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),

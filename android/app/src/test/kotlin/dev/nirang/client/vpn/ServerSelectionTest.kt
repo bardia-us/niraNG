@@ -46,6 +46,7 @@ class ServerSelectionTest {
         ServerSelection.select("new", false,
             persist = { selected = it },
             queueSwitch = { throw AssertionError("must not start a service") },
+            validateCandidate = { throw AssertionError("offline selection must not prepare a core") },
         )
         assertEquals("new", selected)
     }

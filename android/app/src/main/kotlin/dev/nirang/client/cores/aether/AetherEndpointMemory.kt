@@ -7,14 +7,12 @@ import android.telephony.TelephonyManager
 import dev.nirang.client.subscription.SecureSubscriptionCache
 import org.json.JSONObject
 import java.io.File
-import java.security.MessageDigest
 
 /** Permission-free network categories, not a claim to identify individual Wi-Fi SSIDs. */
 internal data class EndpointNetwork(val bucket: String, val kind: String, val carrier: String, val handle: Long)
 
 internal object AetherEndpointMemory {
     private val lock=Any()
-    private const val MAX_AGE=14L*24*60*60*1000
     fun network(context: Context): EndpointNetwork? { return runCatching {
         val cm=context.getSystemService(ConnectivityManager::class.java)
         fun suitable(n: android.net.Network): Boolean = cm.getNetworkCapabilities(n)?.let {
@@ -34,9 +32,6 @@ internal object AetherEndpointMemory {
         EndpointNetwork("$kind:$code",kind,carrier,n.networkHandle)
     }.getOrNull() }
 
-    private fun key(o:AetherOptions,n:EndpointNetwork):String = MessageDigest.getInstance("SHA-256")
-        .digest(listOfNotNull(n.bucket,o.mode,o.carrier,o.ipFamily,o.fingerprint,o.psiphon,o.psiphonMode,o.psiphonRegion,o.masqueSni).joinToString("|").toByteArray())
-        .joinToString("") { "%02x".format(it.toInt() and 255) }
     private fun file(context:Context)=File(context.noBackupFilesDir,"aether-endpoint-history.enc")
     private fun read(context:Context):JSONObject {
         val f=file(context)
@@ -61,32 +56,52 @@ internal object AetherEndpointMemory {
         }
         AetherOptions.parse(validation.toString())
         synchronized(lock) {
-            val root=read(context);val now=System.currentTimeMillis()
-            root.keys().asSequence().toList().forEach { k ->
-                val time=root.optJSONObject(k)?.optLong("at") ?: 0L
-                if(now-time !in 0..MAX_AGE) root.remove(k)
-            }
-            root.put(key(o,nowNetwork),JSONObject().put("at",now).put("endpoints",endpoints))
-            while(root.length()>64) root.remove(root.keys().asSequence().minBy { root.optJSONObject(it)?.optLong("at") ?: 0L })
+            val root = read(context)
+            AetherHistory.add(root, endpoints, System.currentTimeMillis())
             SecureSubscriptionCache.writeAtomic(file(context),root.toString())
         }
     }
 
-    fun suggestion(context:Context,payload:String):Map<String,Any?> {
-        val o=AetherOptions.parse(payload)
-        val n=network(context) ?: return mapOf("available" to false)
-        if(o.psiphon=="only") return mapOf("available" to false,"kind" to n.kind,"carrier" to n.carrier)
-        val entry=synchronized(lock) { read(context).optJSONObject(key(o,n)) }
-        val at=entry?.optLong("at") ?: 0L
-        if(entry==null || System.currentTimeMillis()-at !in 0..MAX_AGE) return mapOf("available" to false,"kind" to n.kind,"carrier" to n.carrier)
-        val e=entry.getJSONObject("endpoints")
-        // Revalidate retained numeric values before returning them to the editor.
-        val candidate=JSONObject(payload).apply {
-            remove("endpoint");remove("outerEndpoint");remove("innerEndpoint");remove("endpointHistory")
-            e.keys().forEach { k -> require(k in setOf("endpoint","outerEndpoint","innerEndpoint"));put(k,e.getString(k)) }
+    fun suggestion(context: Context, payload: String): Map<String, Any?> {
+        val options = AetherOptions.parse(payload)
+        val entries = synchronized(lock) { read(context) }
+        val candidates = AetherHistory.choices(entries, options)
+        return mapOf("available" to candidates.isNotEmpty(), "candidates" to candidates,
+            "endpoints" to candidates.firstOrNull())
+    }
+}
+
+/** Retain the old encrypted entries too. Their keys were hashes of network and profile.
+ * Only literal gateway addresses are offered, never the public exit IP. */
+internal object AetherHistory {
+    fun add(root: JSONObject, endpoints: JSONObject, at: Long) {
+        val outer = endpoints.optString("endpoint").ifEmpty { endpoints.getString("outerEndpoint") }
+        val id = "$outer/${endpoints.optString("innerEndpoint")}"
+        root.put(id, JSONObject().put("at",at).put("endpoints",endpoints))
+        // Bound encrypted file size without expiring entries when offline or changing SIM.
+        while (root.length() > 128) {
+            root.remove(root.keys().asSequence().minBy { root.optJSONObject(it)?.optLong("at") ?: 0L })
         }
-        AetherOptions.parse(candidate.toString())
-        return mapOf("available" to true,"kind" to n.kind,"carrier" to n.carrier,"at" to at,
-            "endpoints" to e.keys().asSequence().associateWith { e.getString(it) })
+    }
+
+    fun choices(root: JSONObject, options: AetherOptions): List<Map<String,String>> {
+        if (options.psiphon == "only") return emptyList()
+        val nested = options.mode in setOf("wireguard-over-masque","warp-in-warp","masque-in-masque")
+        return root.keys().asSequence().mapNotNull { root.optJSONObject(it) }
+            .sortedByDescending { it.optLong("at") }.mapNotNull { entry ->
+                val saved = entry.optJSONObject("endpoints") ?: return@mapNotNull null
+                val outer = saved.optString("endpoint").ifEmpty { saved.optString("outerEndpoint") }
+                val ipv6 = outer.startsWith("[")
+                if (if (ipv6) options.ipFamily == "v4" || options.handshakeVia != "off"
+                    else options.ipFamily == "v6") return@mapNotNull null
+                val candidate = buildMap {
+                    put(if (nested) "outerEndpoint" else "endpoint",outer)
+                    if (nested && saved.has("innerEndpoint")) put("innerEndpoint", saved.optString("innerEndpoint"))
+                }
+                runCatching {
+                    AetherOptions.parse(JSONObject(candidate).put("mode",options.mode).toString())
+                    candidate
+                }.getOrNull()
+            }.distinct().toList()
     }
 }

@@ -9,7 +9,6 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 import 'package:nirang/core/localization/app_strings.dart';
 import 'package:nirang/core/platform/native_models.dart';
 import 'package:nirang/core/theme/app_theme.dart';
-import 'package:nirang/core/widgets/decorative_glass_surface.dart';
 import 'package:nirang/core/widgets/liquid_controls.dart';
 import 'package:nirang/core/widgets/live_liquid_glass.dart';
 import 'package:nirang/core/widgets/optical_backdrop.dart';
@@ -271,10 +270,11 @@ void main() {
           of: find.text('Connect'),
           matching: find.byType(glass.GlassButton),
         );
-        final paintedButton = find.descendant(
-          of: connect,
-          matching: find.byType(DecorativeGlassSurface),
-        );
+        final paintedFace = tester
+            .element(find.text('Connect'))
+            .findAncestorWidgetOfExactType<CustomPaint>();
+        expect(paintedFace?.painter, isNotNull);
+        final paintedButton = find.byWidget(paintedFace!);
         expect(
           tester.getSize(paintedButton).height,
           closeTo(tester.getSize(connect).height, .01),

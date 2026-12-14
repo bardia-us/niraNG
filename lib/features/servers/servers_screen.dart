@@ -10,6 +10,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' as glass;
 
 import '../../core/localization/app_strings.dart';
 import '../../core/platform/native_models.dart';
+import '../../core/platform/nirang_native.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/user_facing_error.dart';
 import '../../core/widgets/country_flag_badge.dart';
@@ -42,6 +43,7 @@ class ServersScreen extends ConsumerStatefulWidget {
 
 class _ServersScreenState extends ConsumerState<ServersScreen>
     with TickerProviderStateMixin {
+  static final _hasCountryCode = RegExp(r'^[A-Za-z]{2}$');
   final _headerKey = GlobalKey();
   final _scrollController = ScrollController();
   // Header 4.5 and its independent button 2.4 share the raw input, not optics.
@@ -50,6 +52,7 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
     regionalBlurSigmas: const [4.5, 2.4],
   );
   bool _reordering = false;
+  final _touchedGroups = <String>{};
   bool _subscriptionExpanded = true;
   bool _aetherExpanded = true;
   late final _subscriptionExpansion = AnimationController(
@@ -86,6 +89,25 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
     liveGlassReadyListenable.addListener(_opticsReadyChanged);
     _subscriptionExpansion.addListener(_groupFrame);
     _aetherExpansion.addListener(_groupFrame);
+    unawaited(_restoreGroups());
+  }
+
+  Future<void> _restoreGroups() async {
+    try {
+      final saved = await NirangNative.loadServerGroups();
+      if (!mounted) return;
+      if (!_touchedGroups.contains('aether') && saved['aether'] == false) {
+        _aetherExpanded = false;
+        _aetherExpansion.value = 0;
+      }
+      if (!_touchedGroups.contains('subscription') &&
+          saved['subscription'] == false) {
+        _subscriptionExpanded = false;
+        _subscriptionExpansion.value = 0;
+      }
+    } catch (error) {
+      debugPrint('Could not restore server groups: ${error.runtimeType}');
+    }
   }
 
   void _groupFrame() {
@@ -151,6 +173,13 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
         _subscriptionExpanded = opening;
       }
     });
+    final group = aether ? 'aether' : 'subscription';
+    _touchedGroups.add(group);
+    unawaited(
+      NirangNative.saveServerGroup(group, opening).catchError((Object error) {
+        debugPrint('Could not save server group: ${error.runtimeType}');
+      }),
+    );
     opening ? animation.forward() : animation.reverse();
   }
 
@@ -506,6 +535,9 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
                                 );
                               }
                               final server = entries[index]!;
+                              final hasCountryFlag = _hasCountryCode.hasMatch(
+                                server.country.trim(),
+                              );
                               return ClipRect(
                                 key: ValueKey(server.id),
                                 clipBehavior:
@@ -599,14 +631,7 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
                                                           textDirection:
                                                               TextDirection.ltr,
                                                           children: [
-                                                            if (server
-                                                                    .psiphonEnabled &&
-                                                                RegExp(
-                                                                  r'^[A-Za-z]{2}$',
-                                                                ).hasMatch(
-                                                                  server
-                                                                      .country,
-                                                                )) ...[
+                                                            if (hasCountryFlag) ...[
                                                               CountryFlagBadge(
                                                                 countryCode:
                                                                     server
@@ -614,9 +639,11 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
                                                                 width: 25,
                                                                 height: 18,
                                                               ),
-                                                              const SizedBox(
-                                                                width: 6,
-                                                              ),
+                                                              if (server
+                                                                  .psiphonEnabled)
+                                                                const SizedBox(
+                                                                  width: 6,
+                                                                ),
                                                             ],
                                                             if (server
                                                                 .psiphonEnabled)
@@ -625,7 +652,7 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
                                                                   'aether-brand-${server.id}',
                                                                 ),
                                                               )
-                                                            else
+                                                            else if (!hasCountryFlag)
                                                               const Icon(
                                                                 Icons
                                                                     .public_rounded,
@@ -969,12 +996,44 @@ class _ServersScreenState extends ConsumerState<ServersScreen>
                           'اتصال‌های اتر',
                         ),
                       ),
-                      content: Text(
-                        _profileText(
-                          context,
-                          'These are personal connection paths, separate from subscription servers. Customize them here. They have no nira subscription quota; speed and availability depend on your network and the service provider.',
-                          'این‌ها مسیرهای اتصال شخصی‌اند و از سرورهای اشتراک جدا هستند؛ می‌تونی همین‌جا شخصی‌سازی‌شون کنی. سقف حجمِ اشتراک نیرا روی آن‌ها اعمال نمی‌شه؛ سرعت و دسترسی به اینترنت شما و سرویس‌دهنده بستگی داره.',
-                        ),
+                      content: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _profileText(
+                              context,
+                              'These are personal connection paths, separate from subscription servers. Customize them here. They have no nira subscription quota; speed and availability depend on your network and the service provider.',
+                              'این‌ها مسیرهای اتصال شخصی‌اند و از سرورهای اشتراک جدا هستند؛ می‌تونی همین‌جا شخصی‌سازی‌شون کنی. سقف حجمِ اشتراک نیرا روی آن‌ها اعمال نمی‌شه؛ سرعت و دسترسی به اینترنت شما و سرویس‌دهنده بستگی داره.',
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.lightbulb_outline_rounded,
+                                size: 19,
+                                color: context.semanticColors.warning,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _profileText(
+                                    context,
+                                    'Having trouble connecting? Run Scan IP in Aether settings, then try the latest SNI announced on the niraNG Telegram channel.',
+                                    'اگر وصل نمی‌شی، در تنظیمات اتر «اسکن IP» رو بزن. بعد جدیدترین SNI اعلام‌شده در کانال تلگرام نیرا رو امتحان کن.',
+                                  ),
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: context.semanticColors.warning,
+                                        height: 1.55,
+                                      ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                       actions: [
                         TextButton(
@@ -1753,15 +1812,8 @@ class _Latency extends StatelessWidget {
     }
     final ping = server.ping;
     if (ping == null) return const SizedBox.shrink();
-    final color = ping <= 199
-        ? context.semanticColors.success
-        : ping <= 349
-        ? context.semanticColors.warning
-        : ping <= 599
-        ? (Theme.of(context).brightness == Brightness.dark
-              ? const Color(0xFFF0A35A)
-              : const Color(0xFFCF6B1C))
-        : Theme.of(context).colorScheme.error;
+    final color =
+        slowPingColor(context, ping) ?? context.semanticColors.success;
     return SizedBox(
       width: 58,
       child: Text(

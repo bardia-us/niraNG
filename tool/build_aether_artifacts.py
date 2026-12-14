@@ -32,6 +32,8 @@ def digest(data):
 
 
 def main():
+    if json.loads((ROOT / "tool/aether-artifacts.lock.json").read_text())["aetherCommit"] != PIN:
+        raise SystemExit("Legacy 2.4 staging disabled for this pin. Run tool/stage_aether_release.py.")
     metadata = {"aetherCommit": PIN, "psiphonCommit": "83aa73b9b982e7421e00117f5b0c5aceb5dda452",
                 "psiphonSource": "https://github.com/CluvexStudio/psiphon-tunnel-core", "abis": {}}
     for abi, (name, checksum, machine) in ARCHIVES.items():

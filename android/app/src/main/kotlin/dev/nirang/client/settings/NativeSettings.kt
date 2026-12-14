@@ -32,7 +32,7 @@ class NativeSettings internal constructor(private val prefs: SharedPreferences) 
     )
     val directDnsEnabled: Boolean get() = safeBoolean("directDnsEnabled", FRESH_INSTALL_DEFAULTS.directDnsEnabled)
     val dnsParallelQuery: Boolean get() = safeBoolean("dnsParallelQuery", false)
-    val dnsServeStale: Boolean get() = safeBoolean("dnsServeStale", false)
+    val dnsServeStale: Boolean get() = safeBoolean("dnsServeStale", true)
     val dnsValidateRegion: Boolean get() = safeBoolean("dnsValidateRegion", false)
     val directDns: String get() = safeString("directDns", FRESH_INSTALL_DEFAULTS.directDns).takeIf { it.isEmpty() || validDnsResolvers(it) } ?: FRESH_INSTALL_DEFAULTS.directDns
     val vpnDns: String get() = safeString("vpnDns", DEFAULT_VPN_DNS).takeIf(::validIpAddress) ?: DEFAULT_VPN_DNS

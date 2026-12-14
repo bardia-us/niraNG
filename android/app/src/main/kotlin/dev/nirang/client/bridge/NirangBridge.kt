@@ -140,6 +140,22 @@ class NirangBridge(
                     result.success(null)
                 } catch(_:Exception) { result.error("report","Sharing is unavailable; copy the report instead",null) }
             }
+            "loadServerGroups" -> {
+                val prefs = activity.getSharedPreferences("server_groups", android.content.Context.MODE_PRIVATE)
+                result.success(mapOf("subscription" to prefs.getBoolean("subscription",true),
+                    "aether" to prefs.getBoolean("aether",true)))
+            }
+            "saveServerGroup" -> {
+                val group = call.argument<String>("group")
+                val expanded = call.argument<Boolean>("expanded")
+                if (expanded == null || (group != "subscription" && group != "aether")) {
+                    result.error("groups", "Invalid group", null)
+                    return
+                }
+                activity.getSharedPreferences("server_groups",android.content.Context.MODE_PRIVATE)
+                    .edit().putBoolean(group,expanded).apply()
+                result.success(null)
+            }
             "getAetherEndpointSuggestion" -> success(result) {
                 val values=requireNotNull(call.argument<Map<String,Any?>>("values"))
                 dev.nirang.client.cores.aether.AetherEndpointMemory.suggestion(activity,org.json.JSONObject(values).toString())
@@ -467,7 +483,7 @@ class NirangBridge(
             (state in ACTIVE_CONNECTION_STATES || connection["trafficBlocked"] == true)
         ServerSelection.select(
             id, requiresSwitch,
-            persist = { repository.select(it) },
+            persist = { require(repository.select(it)) { "Server no longer available" } },
             queueSwitch = { NirangVpnService.switchServer(activity, it) },
             validateCandidate = { ConnectionPreflight.validate(activity,server) },
         )
@@ -688,7 +704,8 @@ class NirangBridge(
         return when (denied?.accessState) {
             RemoteAccessState.BLOCKED -> "blocked"
             RemoteAccessState.OUTDATED -> "outdated"
-            else -> classifyNetworkError(error, fallback)
+            RemoteAccessState.UNKNOWN -> "service_unavailable"
+            null -> classifyNetworkError(error, fallback)
         }
     }
 
@@ -702,6 +719,7 @@ class NirangBridge(
     private fun publicErrorMessage(error: Throwable): String = when (remoteErrorCode(error, "network")) {
         "blocked" -> "Access is blocked"
         "outdated" -> "An app update is required"
+        "service_unavailable" -> "The service is temporarily unavailable"
         "timeout" -> "The request timed out"
         "host_unreachable" -> "The service is unreachable"
         "subscription_network" -> "The subscription could not be downloaded"

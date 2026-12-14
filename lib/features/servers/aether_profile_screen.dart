@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -12,7 +13,7 @@ import '../../core/platform/nirang_native.dart';
 import '../../core/platform/psiphon_regions.dart';
 import '../../core/user_facing_error.dart';
 import '../../core/widgets/glass_dialog.dart';
-import '../../core/widgets/glass_surface.dart';
+import '../../core/widgets/edge_frost.dart';
 import '../../core/widgets/psiphon_brand_icon.dart';
 import '../../core/widgets/clay_surface.dart';
 import '../../core/widgets/country_flag_badge.dart';
@@ -43,6 +44,9 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
     'carrier': 'h2',
     'ipFamily': 'v4',
     'psiphonMode': 'auto',
+    'handshakeVia': 'off',
+    'opener': 'auto',
+    'nat64': 'auto',
     'psiphonRegion': 'auto',
     'fingerprint': 'native',
     'masqueSni': _defaultMasqueSni,
@@ -77,6 +81,13 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
   bool get _rawWireguard =>
       const {'wireguard', 'warp-in-warp'}.contains(_values['mode']);
   bool get _usesMasque => !_rawWireguard && _values['psiphon'] != 'only';
+  bool get _http3 =>
+      _usesMasque &&
+      _values['carrier'] == 'h3' &&
+      _values['psiphon'] != 'reverse';
+  bool get _regional => _http3 && _values['ipFamily'] != 'v6';
+  bool _isRegion(String key) =>
+      const {'psiphonRegion', 'handshakeVia', 'nat64'}.contains(key);
   bool get _nested => const {
     'wireguard-over-masque',
     'warp-in-warp',
@@ -91,6 +102,11 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
       }..removeWhere(
         (key, value) =>
             (key == 'masqueSni' && !_usesMasque) ||
+            (key == 'handshakeVia' && (!_regional || value == 'off')) ||
+            (key == 'opener' && (!_http3 || value == 'auto')) ||
+            (key == 'nat64' &&
+                (_values['mode'] != 'wireguard-over-masque' ||
+                    value == 'auto')) ||
             (const {
                   'endpoint',
                   'outerEndpoint',
@@ -122,7 +138,11 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
       _values['fingerprint'] = 'native';
       if (_values['psiphon'] == 'reverse') _values['psiphon'] = 'chain';
     }
+    if (!_regional) _values['handshakeVia'] = 'off';
+    if (!_http3) _values['opener'] = 'auto';
+    if (_values['mode'] != 'wireguard-over-masque') _values['nat64'] = 'auto';
     _preparedState = null;
+    if (key == 'masqueSni') return;
     _suggestion = null;
     _suggestionRevision++;
   }
@@ -157,6 +177,7 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
         for (final key in _values.keys.toList()) {
           if (values.containsKey(key)) _values[key] = values[key];
         }
+        if (_values['scan'] == 'stealth') _values['scan'] = 'verified';
         _savedOuter = '${values['outerEndpoint'] ?? ''}';
         _savedInner = '${values['innerEndpoint'] ?? ''}';
         _outerEndpoint.text = _savedOuter;
@@ -208,7 +229,13 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
       _suggestion = null;
     });
     try {
-      final value = await NirangNative.aetherEndpointSuggestion(_formValues);
+      final value = await NirangNative.aetherEndpointSuggestion({
+        'mode': _values['mode'],
+        'ipFamily': _values['ipFamily'],
+        'carrier': _values['carrier'],
+        'psiphon': _values['psiphon'],
+        if (_regional) 'handshakeVia': _values['handshakeVia'],
+      });
       if (mounted && revision == _suggestionRevision) {
         setState(() => _suggestion = value);
       }
@@ -223,124 +250,97 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
     }
   }
 
-  Future<void> _applySuggestion() async {
-    final shown = _suggestion;
-    if (shown == null || _readOnly || _busy) return;
-    setState(() => _busy = true);
-    try {
-      // Recheck locally when applying: a network switch must not silently apply
-      // a recommendation displayed for a different network category/operator.
-      final fresh = await NirangNative.aetherEndpointSuggestion(_formValues);
-      if (!mounted) return;
-      final old = shown['endpoints'] as Map? ?? {};
-      final endpoints = fresh['endpoints'] as Map? ?? {};
-      final same =
-          fresh['available'] == true &&
-          fresh['kind'] == shown['kind'] &&
-          fresh['carrier'] == shown['carrier'] &&
-          endpoints.length == old.length &&
-          endpoints.entries.every((entry) => old[entry.key] == entry.value);
-      setState(() {
-        _suggestion = fresh;
-        if (!same) {
-          _error = _t(
-            'Network or suggestion changed. Review the refreshed suggestion and choose it again.',
-            'شبکه یا پیشنهاد تغییر کرده؛ پیشنهاد تازه را ببین و دوباره انتخاب کن.',
-          );
-          return;
-        }
-        if (!_nested && endpoints['endpoint'] is String) {
-          _endpoint.text = endpoints['endpoint'] as String;
-        }
-        if (_nested && endpoints['outerEndpoint'] is String) {
-          _outerEndpoint.text = endpoints['outerEndpoint'] as String;
-        }
-        if (_nested && endpoints['innerEndpoint'] is String) {
-          _innerEndpoint.text = endpoints['innerEndpoint'] as String;
-        }
-        _preparedState = null;
-        _error = null;
-      });
-    } catch (error) {
-      if (mounted) setState(() => _error = _message(error));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+  void _applySavedPath(Map endpoints) {
+    if (_busy || _readOnly) return;
+    setState(() {
+      if (_nested) {
+        _outerEndpoint.text = endpoints['outerEndpoint'] as String;
+        _innerEndpoint.text = endpoints['innerEndpoint'] as String? ?? '';
+      } else {
+        _endpoint.text = endpoints['endpoint'] as String;
+      }
+      _preparedState = null;
+      _error = null;
+    });
+  }
+
+  Future<void> _chooseSavedPath(List<Map> paths) async {
+    final path = await showNirangDialog<Map>(
+      context: context,
+      builder: (context) => NirangAlertDialog(
+        title: Text(_t('Saved endpoints', 'آی‌پی‌های ذخیره‌شده')),
+        scrollContent: false,
+        content: SizedBox(
+          width: 360,
+          height: MediaQuery.sizeOf(context).height * .48,
+          child: ListView.builder(
+            itemCount: paths.length,
+            itemBuilder: (_, index) {
+              final row = paths[index];
+              final outer = row['endpoint'] ?? row['outerEndpoint'];
+              return ListTile(
+                title: Text('$outer', textDirection: TextDirection.ltr),
+                subtitle: row['innerEndpoint'] == null
+                    ? null
+                    : Text(
+                        '${row['innerEndpoint']}',
+                        textDirection: TextDirection.ltr,
+                      ),
+                trailing: outer == (_nested ? _outerEndpoint : _endpoint).text
+                    ? Icon(
+                        Icons.check_rounded,
+                        color: Theme.of(context).colorScheme.primary,
+                      )
+                    : null,
+                onTap: () => Navigator.pop(context, row),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    if (mounted && path != null) _applySavedPath(path);
   }
 
   Widget _suggestionPanel() {
-    final suggestion = _suggestion;
-    final endpoints = suggestion?['endpoints'] as Map?;
-    final available = suggestion?['available'] == true && endpoints != null;
-    final network = switch (suggestion?['kind']) {
-      'wifi' => 'Wi-Fi',
-      'mobile' => _t('Mobile data', 'دادهٔ همراه'),
-      _ => _t('network', 'شبکه'),
-    };
-    final carrier = '${suggestion?['carrier'] ?? ''}';
+    final paths = (_suggestion?['candidates'] as List? ?? const [])
+        .whereType<Map>()
+        .toList();
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Icon(
-                Icons.history_rounded,
-                color: Theme.of(context).colorScheme.primary,
-                size: 19,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _t('Endpoint suggestion', 'پیشنهاد IP اتصال'),
-                  style: Theme.of(context).textTheme.titleSmall,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: ListTile(
+        key: const ValueKey('aether-history'),
+        leading: Icon(
+          Icons.history_rounded,
+          color: Theme.of(context).colorScheme.primary,
+        ),
+        title: Text(_t('Saved endpoints', 'آی‌پی‌های ذخیره‌شده')),
+        subtitle: Text(
+          _suggestionFailed
+              ? _t('History unavailable', 'تاریخچه در دسترس نیست')
+              : paths.isEmpty
+              ? _t(
+                  'Successful scans and pings appear here.',
+                  'نتیجهٔ اسکن و پینگ موفق اینجا می‌مونه.',
+                )
+              : _t(
+                  '${paths.length} available across profiles',
+                  '${paths.length} مورد قابل استفاده در پروفایل‌ها',
                 ),
+        ),
+        onTap: paths.isEmpty || _busy || _readOnly
+            ? null
+            : () => _chooseSavedPath(paths),
+        trailing: _suggestionLoading
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : IconButton(
+                icon: const Icon(Icons.refresh_rounded),
+                onPressed: _loadSuggestion,
+                tooltip: _t('Refresh', 'تازه‌سازی'),
               ),
-              IconButton(
-                onPressed: _suggestionLoading ? null : _loadSuggestion,
-                icon: _suggestionLoading
-                    ? const SizedBox.square(
-                        dimension: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded, size: 20),
-                tooltip: _t('Refresh suggestion', 'تازه‌کردن پیشنهاد'),
-              ),
-            ],
-          ),
-          Text(
-            _suggestionFailed
-                ? _t(
-                    'History is unavailable. Manual entry and scan still work.',
-                    'سابقه در دسترس نیست؛ ورود دستی و اسکن همچنان کار می‌کنند.',
-                  )
-                : available
-                ? _t(
-                    'Last successful endpoint on $network${carrier.isEmpty ? '' : ' · $carrier'}. A suggestion, not a connectivity guarantee.',
-                    'آخرین IP موفق روی $network${carrier.isEmpty ? '' : ' · $carrier'}. پیشنهاد است؛ اتصال تضمین نمی‌شود.',
-                  )
-                : _t(
-                    'No successful endpoint recorded for these settings and network category yet. It is learned after a successful IP check or connection check.',
-                    'برای این تنظیمات و نوع شبکه هنوز IP موفقی ثبت نشده؛ بعد از بررسی موفق IP یا بررسی اتصال یاد گرفته می‌شود.',
-                  ),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (available) ...[
-            const SizedBox(height: 8),
-            for (final entry in endpoints.entries)
-              SelectableText(
-                '${entry.value}',
-                textDirection: TextDirection.ltr,
-              ),
-            const SizedBox(height: 8),
-            _AetherAction(
-              onPressed: _readOnly || _busy ? null : _applySuggestion,
-              icon: Icons.south_west_rounded,
-              label: _t('Use this IP', 'استفاده از این IP'),
-            ),
-          ],
-        ],
       ),
     );
   }
@@ -404,6 +404,7 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
         }
         _preparedState = '$endpoint${inner.isEmpty ? '' : ' → $inner'}';
       });
+      unawaited(_loadSuggestion());
     } catch (error) {
       if (mounted) setState(() => _error = _message(error));
     } finally {
@@ -500,16 +501,23 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
 
   String? _validateMasqueSni(String? value) {
     final raw = value?.trim() ?? '';
-    if (raw.isEmpty) return null;
-    final host = raw.endsWith('.') ? raw.substring(0, raw.length - 1) : raw;
-    final labels = host.split('.');
-    if (host.length <= 253 &&
-        labels.length >= 2 &&
-        labels.every(_domainLabel.hasMatch) &&
-        RegExp(r'[A-Za-z]').hasMatch(labels.last)) {
+    if (raw.isEmpty || raw.toLowerCase() == 'auto') return null;
+    final names = raw.split(',');
+    if (names.length <= 16 &&
+        names.every((name) {
+          final host = name.trim().replaceFirst(RegExp(r'\.$'), '');
+          final labels = host.split('.');
+          return host.length <= 253 &&
+              labels.length >= 2 &&
+              labels.every(_domainLabel.hasMatch) &&
+              RegExp(r'[A-Za-z]').hasMatch(labels.last);
+        })) {
       return null;
     }
-    return _t('Enter a domain name.', 'فقط نام دامنه را وارد کن.');
+    return _t(
+      'Enter up to 16 domains separated by commas.',
+      'تا ۱۶ دامنه را با کاما جدا کن.',
+    );
   }
 
   Future<void> _choose(
@@ -532,7 +540,7 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
           child: ListView(
             shrinkWrap: true,
             primary: false,
-            physics: key == 'psiphonRegion'
+            physics: _isRegion(key)
                 ? const BouncingScrollPhysics(
                     parent: AlwaysScrollableScrollPhysics(),
                   )
@@ -541,9 +549,9 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
             children: [
               for (final entry in options.entries)
                 ListTile(
-                  leading: key == 'psiphonRegion'
+                  leading: _isRegion(key)
                       ? CountryFlagBadge(
-                          countryCode: entry.key == 'auto' ? '' : entry.key,
+                          countryCode: entry.key.length == 2 ? entry.key : '',
                         )
                       : null,
                   title: Text(entry.value),
@@ -572,6 +580,9 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
     key: ValueKey('aether-$key'),
     title: Text(title),
     subtitle: Text(options[_values[key]] ?? '${_values[key]}'),
+    leading: _isRegion(key) && '${_values[key]}'.length == 2
+        ? CountryFlagBadge(countryCode: '${_values[key]}')
+        : null,
     trailing: const Icon(Icons.chevron_right_rounded),
     enabled: enabled && !_readOnly && !_busy,
     onTap: () => _choose(key, title, options),
@@ -627,112 +638,146 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
     ),
   );
 
-  Widget _footer() => FrostedSurface(
-    child: SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              child: !_preparing && _preparedState == null
-                  ? const SizedBox.shrink()
-                  : Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Column(
-                        children: [
-                          if (_preparing)
-                            const LinearProgressIndicator(
-                              minHeight: 3,
-                              borderRadius: BorderRadius.all(
-                                Radius.circular(4),
-                              ),
-                            ),
-                          const SizedBox(height: 6),
-                          Row(
+  Widget _footer() => Consumer(
+    builder: (context, ref, _) {
+      final scheme = Theme.of(context).colorScheme;
+      final lite = ref.watch(performanceModeProvider);
+      final footer = DecoratedBox(
+        key: const ValueKey('aether-compact-footer'),
+        decoration: BoxDecoration(
+          color: scheme.surface.withValues(alpha: lite ? 1 : .40),
+          border: Border(
+            top: BorderSide(
+              width: 1 / MediaQuery.devicePixelRatioOf(context),
+              color: scheme.outlineVariant,
+            ),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 220),
+                  child: !_preparing && _preparedState == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(bottom: 10),
+                          child: Column(
                             children: [
-                              Icon(
-                                _preparing
-                                    ? Icons.travel_explore_rounded
-                                    : Icons.check_circle_rounded,
-                                size: 18,
-                                color: Theme.of(context).colorScheme.primary,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _preparing
-                                      ? _t(
-                                          'Finding an endpoint…',
-                                          'در حال یافتن IP…',
-                                        )
-                                      : _t(
-                                          'IP found: $_preparedState',
-                                          'IP پیدا شد: $_preparedState',
-                                        ),
-                                  style: Theme.of(context).textTheme.bodySmall,
+                              if (_preparing)
+                                const LinearProgressIndicator(
+                                  minHeight: 3,
+                                  borderRadius: BorderRadius.all(
+                                    Radius.circular(4),
+                                  ),
                                 ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Icon(
+                                    _preparing
+                                        ? Icons.travel_explore_rounded
+                                        : Icons.check_circle_rounded,
+                                    size: 18,
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                    child: Text(
+                                      _preparing
+                                          ? _t(
+                                              'Finding an endpoint…',
+                                              'در حال یافتن IP…',
+                                            )
+                                          : _t(
+                                              'IP found: $_preparedState',
+                                              'IP پیدا شد: $_preparedState',
+                                            ),
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ),
-                        ],
+                        ),
+                ),
+                Row(
+                  textDirection: TextDirection.ltr,
+                  children: [
+                    Expanded(
+                      child: _AetherAction(
+                        key: const ValueKey('aether-prepare'),
+                        onPressed: _preparing
+                            ? () => NirangNative.cancelAetherPreparation()
+                            : _busy || !_available || _readOnly
+                            ? null
+                            : () => _prepare(rescan: true),
+                        icon: _preparing
+                            ? Icons.close_rounded
+                            : Icons.travel_explore_rounded,
+                        label: _preparing
+                            ? _t('Cancel scan', 'لغو اسکن')
+                            : _t('Scan IP', 'اسکن IP'),
                       ),
                     ),
-            ),
-            Row(
-              textDirection: TextDirection.ltr,
-              children: [
-                Expanded(
-                  child: _AetherAction(
-                    key: const ValueKey('aether-prepare'),
-                    onPressed: _preparing
-                        ? () => NirangNative.cancelAetherPreparation()
-                        : _busy || !_available || _readOnly
-                        ? null
-                        : () => _prepare(rescan: true),
-                    icon: _preparing
-                        ? Icons.close_rounded
-                        : Icons.travel_explore_rounded,
-                    label: _preparing
-                        ? _t('Cancel scan', 'لغو اسکن')
-                        : _t('Scan IP', 'اسکن IP'),
-                  ),
+                    if (!_readOnly) ...[
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: _AetherAction(
+                          key: const ValueKey('aether-save'),
+                          selected: true,
+                          onPressed: _busy || !_available ? null : _save,
+                          icon: Icons.save_outlined,
+                          label: context.s('save'),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
-                if (!_readOnly) ...[
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: _AetherAction(
-                      key: const ValueKey('aether-save'),
-                      selected: true,
-                      onPressed: _busy || !_available ? null : _save,
-                      icon: Icons.save_outlined,
-                      label: context.s('save'),
-                    ),
-                  ),
-                ],
               ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
+      );
+      if (lite) return footer;
+      return ClipRect(
+        child: BackdropFilter(
+          key: const ValueKey('aether-footer-blur'),
+          filter: ui.ImageFilter.blur(sigmaX: 3.5, sigmaY: 3.5),
+          child: footer,
+        ),
+      );
+    },
   );
 
   @override
   Widget build(BuildContext context) => Scaffold(
     extendBodyBehindAppBar: true,
-    extendBody: true,
+    extendBody: MediaQuery.viewInsetsOf(context).bottom == 0,
     appBar: AppBar(
+      // Allow the glass button to stretch outside the fixed toolbar.
+      clipBehavior: Clip.none,
+      leadingWidth: 64,
+      leading: const Center(
+        child: FrostBackButton(glassKey: ValueKey('aether-glass-back')),
+      ),
+      titleSpacing: 4,
       title: Text(_t('Aether settings', 'تنظیمات Aether')),
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
-      flexibleSpace: FrostedSurface(
-        sigma: 8,
-        tintAlpha: Theme.of(context).brightness == Brightness.dark ? .45 : .64,
-        child: const SizedBox.expand(),
-      ),
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      shadowColor: Colors.transparent,
+      flexibleSpace: const FrostHeader.painted(fadeKey: ValueKey('aether-header-fade')),
     ),
     bottomNavigationBar: Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -747,8 +792,10 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
                 16,
                 MediaQuery.paddingOf(context).top + kToolbarHeight + 12,
                 16,
-                (_preparing || _preparedState != null ? 192 : 112) +
-                    MediaQuery.paddingOf(context).bottom,
+                MediaQuery.viewInsetsOf(context).bottom > 0
+                    ? 16
+                    : (_preparing || _preparedState != null ? 192 : 112) +
+                          MediaQuery.paddingOf(context).bottom,
               ),
               children: [
                 if (_error != null) ...[
@@ -882,7 +929,8 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
                   _choice('scan', _t('Scan strategy', 'روش جست‌وجو'), const {
                     'balanced': 'Balanced',
                     'turbo': 'Turbo',
-                    'stealth': 'Stealth',
+                    'verified': 'Verified',
+                    'thorough': 'Thorough',
                     'ironclad': 'Ironclad',
                   }),
                   _choice(
@@ -893,6 +941,34 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
                         : const {'h2': 'HTTP/2', 'h3': 'HTTP/3'},
                     enabled: !_rawWireguard,
                   ),
+                  if (_regional)
+                    _choice(
+                      'handshakeVia',
+                      _t('HTTP/3 handshake via', 'کشور اتصال اولیهٔ HTTP/3'),
+                      {
+                        'off': _t('Direct', 'مستقیم'),
+                        for (final item in psiphonRegions.entries)
+                          if (item.key != 'auto') item.key: item.value,
+                      },
+                    ),
+                  if (_http3)
+                    _choice(
+                      'opener',
+                      _t('HTTP/3 opener', 'شروع اتصال HTTP/3'),
+                      {
+                        'auto': _t('Automatic', 'خودکار'),
+                        'stun': 'STUN',
+                        'quic-v2': 'QUIC v2',
+                        'off': _t('Off', 'خاموش'),
+                      },
+                    ),
+                  if (_values['mode'] == 'wireguard-over-masque')
+                    _choice('nat64', _t('NAT64 country', 'کشور NAT64'), {
+                      'auto': _t('Automatic', 'خودکار'),
+                      'off': _t('Direct', 'مستقیم'),
+                      for (final cc in ['NL', 'GB', 'FI', 'US'])
+                        cc: psiphonRegions[cc]!,
+                    }),
                   _choice('ipFamily', _t('IP family', 'خانواده IP'), const {
                     'v4': 'IPv4',
                     'v6': 'IPv6',
@@ -959,12 +1035,21 @@ class _AetherProfileScreenState extends State<AetherProfileScreen> {
                         initialValue: _values['masqueSni'] as String,
                         enabled: !_readOnly && !_busy,
                         textDirection: TextDirection.ltr,
+                        scrollPadding: const EdgeInsets.all(32),
                         keyboardType: TextInputType.url,
                         autocorrect: false,
                         enableSuggestions: false,
                         decoration: InputDecoration(
                           labelText: _t('MASQUE SNI', 'نام میزبان MASQUE'),
-                          hintText: _defaultMasqueSni,
+                          hintText: _t('Automatic', 'خودکار'),
+                          helperText:
+                              MediaQuery.viewInsetsOf(context).bottom > 0
+                              ? null
+                              : _t(
+                                  'Separate domains with commas. Leave blank for automatic selection.',
+                                  'دامنه‌ها را با کاما جدا کن. برای انتخاب خودکار خالی بگذار.',
+                                ),
+                          helperMaxLines: 3,
                         ),
                         validator: _validateMasqueSni,
                         onChanged: (value) => setState(

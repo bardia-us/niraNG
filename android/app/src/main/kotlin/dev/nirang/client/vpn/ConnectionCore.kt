@@ -106,6 +106,16 @@ internal class ConnectionCore(
         return null
     }
 
+    fun aetherPath() = aether?.selectedPath
+
+    fun rememberMeasuredPath(network: dev.nirang.client.cores.aether.EndpointNetwork?, path: Map<String,String>?) {
+        if (network == null || path == null || !diagnosticCurrent() || path != aetherPath()) return
+        val stamp = "${network.handle}:$path"
+        if (stamp == rememberedEndpoint) return
+        dev.nirang.client.cores.aether.AetherEndpointMemory.record(service,configuration,path,network)
+        rememberedEndpoint = stamp
+    }
+
     /** Called on the existing diagnostic worker after a successful IP check.
      * Verify the Aether helper itself: wrapper routing may bypass an IP-check
      * hostname, so a successful wrapper request alone must not teach history. */

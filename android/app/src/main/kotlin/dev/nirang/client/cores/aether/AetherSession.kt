@@ -70,7 +70,11 @@ class AetherSession(
     fun rescan(service: VpnService, config: String, tunFd: Int) = startInternal(config, true)
 
     /** Standalone scan keeps a temporary local proxy until its caller stops it in finally. */
-    fun scan(config: String) = startInternal(config, true, verifyPath = true)
+    fun scan(config: String) {
+        val network = AetherEndpointMemory.network(app)
+        startInternal(config, true, verifyPath = true)
+        selectedPath?.let { path -> runCatching { AetherEndpointMemory.record(app,config,path,network) } }
+    }
 
     /** Verify the saved path as a connection would, including any pinned endpoint. */
     fun verify(config: String) = startInternal(config, false, verifyPath = true)
@@ -161,7 +165,7 @@ class AetherSession(
             put("AETHER_TLS_VERIFY", "1")
             put("AETHER_PSIPHON_BIN", files.second.absolutePath)
             put("AETHER_PSIPHON_DIR", File(directory, "psiphon").absolutePath)
-            if (options.psiphon != "off") put("AETHER_PSIPHON_SERVER_ENTRIES", bootstrapEntries().absolutePath)
+            if (options.needsHelper) put("AETHER_PSIPHON_SERVER_ENTRIES", bootstrapEntries().absolutePath)
             put(marker.substringBefore('='), marker.substringAfter('='))
         }
         val process = builder.start()
@@ -185,7 +189,10 @@ class AetherSession(
         val psiphon = File(native, "libpsiphon_nira.so")
         val manifest = try { app.assets.open("aether-runtime.json").bufferedReader().use { JSONObject(it.readText()) } }
             catch (_: Exception) { throw IllegalStateException("The secure Aether runtime is not packaged in this build") }
-        check(manifest.optString("securityPatch") == "nira-https-peer-v1") { "Aether TLS security patch is required" }
+        // This upstream revision checks both the certificate chain and the hostname.
+        check(manifest.optString("commit") == "88393a60b4976f334446ce59f125fa7426fa4ec7") {
+            "Unexpected Aether runtime revision"
+        }
         val abis = manifest.getJSONObject("abis")
         val abi = AetherRuntimeAbi.choose(android.os.Process.is64Bit(), Build.SUPPORTED_32_BIT_ABIS.toList(),
             Build.SUPPORTED_64_BIT_ABIS.toList(), abis.keys().asSequence().toSet())
@@ -201,7 +208,7 @@ class AetherSession(
             check(actual == hashes.getString(key)) { "Aether native executable integrity check failed" }
         }
         verify(aether, "aetherSha256")
-        if (options.psiphon != "off") verify(psiphon, "psiphonSha256")
+        if (options.needsHelper) verify(psiphon, "psiphonSha256")
         return aether to psiphon
     }
 
@@ -241,8 +248,14 @@ class AetherSession(
     }
 
     private fun localListenerReady(): Boolean = runCatching {
-        Socket().use { it.connect(InetSocketAddress("127.0.0.1",outputSocksPort),300) }
-        true
+        // An open TCP port can precede a usable SOCKS server during regional startup.
+        Socket().use { socket ->
+            socket.connect(InetSocketAddress("127.0.0.1",outputSocksPort),300)
+            socket.soTimeout = 800
+            socket.getOutputStream().write(byteArrayOf(5,1,0))
+            val input = socket.getInputStream()
+            input.read() == 5 && input.read() == 0
+        }
     }.getOrDefault(false)
 
     private fun probe(requireWarp: Boolean): Boolean = runCatching {

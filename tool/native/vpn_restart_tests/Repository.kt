@@ -5,7 +5,15 @@ class Profile(val engine: String, val payload: String)
 class Target(val id: String, val name: String, val customProfile: Profile? = null)
 class SubscriptionRepository(context: Context) {
     fun server(id: String): Target? = servers[id]
-    fun select(id: String) { selected = id;onSelect?.invoke(id) }
+    fun select(id: String, expectedSelection: String? = null): Boolean {
+        synchronized(servers) {
+            if (expectedSelection != null && selected != expectedSelection) return false
+            if (!servers.containsKey(id)) return false
+            selected = id
+        }
+        onSelect?.invoke(id)
+        return true
+    }
     fun safeServers(): List<String> = servers.keys.toList()
     companion object {
         val servers = ConcurrentHashMap<String,Target>()

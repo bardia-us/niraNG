@@ -80,9 +80,16 @@ internal object CustomProfileLatencyProbe {
             AetherIdentityStore(File(context.noBackupFilesDir,"aether")).copyRetained(options,directory)
             cancellation.check()
             ports.releaseForStart()
+            val network = dev.nirang.client.cores.aether.AetherEndpointMemory.network(context)
             session.verify(payload)
             cancellation.check()
-            SocksHttpLatencyProbe.measure(session.outputSocksPort,url,cancellation)
+            val path = session.selectedPath
+            val delay = SocksHttpLatencyProbe.measure(session.outputSocksPort,url,cancellation)
+            cancellation.check()
+            if (delay >= 0 && path != null && session.selectedPath == path) runCatching {
+                dev.nirang.client.cores.aether.AetherEndpointMemory.record(context,payload,path,network)
+            }
+            delay
         } finally {
             stop()
         }

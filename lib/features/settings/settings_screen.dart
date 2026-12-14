@@ -231,6 +231,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               ),
               ListTile(
                 leading: const Icon(Icons.apps_rounded),
+                // Ink splashes can outlive the covered route and briefly
+                // reappear on pop. Keep the tile's press and focus feedback.
+                splashColor: Colors.transparent,
                 title: Text(context.s('perAppProxy')),
                 subtitle: Text(
                   settings.perAppMode == 'all'
@@ -509,12 +512,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         controller.updateSettings({'directDns': value}),
                   ),
                 ),
-              for (final (key, enabled) in [
-                ('dnsParallelQuery', settings.dnsParallelQuery),
-                ('dnsServeStale', settings.dnsServeStale),
-                ('dnsValidateRegion', settings.dnsValidateRegion),
+              for (final (key, enabled, icon) in [
+                (
+                  'dnsParallelQuery',
+                  settings.dnsParallelQuery,
+                  Icons.call_split_rounded,
+                ),
+                (
+                  'dnsServeStale',
+                  settings.dnsServeStale,
+                  Icons.history_toggle_off_rounded,
+                ),
+                (
+                  'dnsValidateRegion',
+                  settings.dnsValidateRegion,
+                  Icons.public_rounded,
+                ),
               ])
                 SwitchListTile(
+                  key: ValueKey(key),
+                  secondary: Icon(icon),
                   title: Text(context.s(key)),
                   subtitle: Text(context.s('${key}Summary')),
                   value: enabled,
@@ -1276,6 +1293,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   }) => showNirangDialog<T>(
     context: context,
     barrierColor: Colors.transparent,
+    contentBlur: 0,
     builder: builder,
   );
 
@@ -1290,7 +1308,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         icon: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: Image.asset(
-            'assets/branding/nirang-logo-concept.png',
+            'assets/branding/nirang-mark.png',
             width: 54,
             height: 54,
             cacheWidth: 108,

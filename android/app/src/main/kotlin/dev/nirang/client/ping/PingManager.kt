@@ -207,7 +207,12 @@ class PingManager(
             if (remaining <= 0) return -1L
             try {
                 val port = core.diagnosticSocksPort() ?: return -1L
-                return SocksHttpLatencyProbe.measure(port, TEST_URL, cancellation, minOf(remaining, 4000))
+                val network = dev.nirang.client.cores.aether.AetherEndpointMemory.network(context)
+                val path = core.aetherPath()
+                val delay = SocksHttpLatencyProbe.measure(port, TEST_URL, cancellation, minOf(remaining, 4000))
+                cancellation.check()
+                if (delay >= 0) runCatching { core.rememberMeasuredPath(network, path) }
+                return delay
             } catch (_: java.io.IOException) {
                 cancellation.check()
                 if (!awaitReady || System.nanoTime() >= deadline) return -1L

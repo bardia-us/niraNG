@@ -141,14 +141,15 @@ object DeviceRegistrationManager {
     @Throws(IOException::class)
     fun fetchSubscription(context: Context): RemoteSubscription {
         check(hasConsent(context)) { "Device registration consent is required" }
-        if (accessToken(context) == null) synchronize(context.applicationContext, register = true)
+        val deadline = ApiRequestDeadline(CONNECT_TIMEOUT_MS + READ_TIMEOUT_MS)
+        if (accessToken(context) == null) synchronize(context.applicationContext, register = true, deadline = deadline)
         var request = authorizedPayload(context, "subscription")
-        var response = execute(context, request, accessToken(context), MAX_RESPONSE_BYTES)
+        var response = execute(context, request, accessToken(context), MAX_RESPONSE_BYTES, deadline)
         if (response.status == 401 && response.json?.optString("reason") in setOf("token_expired", "invalid_device_credentials")) {
             SecureTokenStore.clear(context)
-            synchronize(context.applicationContext, register = true)
+            synchronize(context.applicationContext, register = true, deadline = deadline)
             request = authorizedPayload(context, "subscription")
-            response = execute(context, request, accessToken(context), MAX_RESPONSE_BYTES)
+            response = execute(context, request, accessToken(context), MAX_RESPONSE_BYTES, deadline)
         }
         if (response.status !in 200..299) handleDeniedResponse(context, response)
         require(response.bytes.isNotEmpty()) { "Subscription response is empty" }

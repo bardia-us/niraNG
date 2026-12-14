@@ -29,21 +29,28 @@ class AetherProfilesTest {
         assertEquals("auto",json.getString("psiphonMode"))
         assertEquals("My Aether",p.name)
     }
-    @Test fun `defaults prefer Psiphon and also include a direct Aether profile`() {
+    @Test fun `regional and direct presets match Windows`() {
         val defaults=AetherProfiles.defaults()
         assertEquals(3,defaults.size)
-        assertEquals("chain",JSONObject(defaults.first().payload).getString("psiphon"))
+        val regional = JSONObject(defaults.first().payload)
+        assertEquals("off",regional.getString("psiphon"))
+        assertEquals("FI",regional.getString("handshakeVia"))
+        assertEquals("tgju.org",regional.getString("masqueSni"))
+        assertEquals("h3",regional.getString("carrier"))
+        assertEquals("h2",JSONObject(defaults[1].payload).getString("carrier"))
+        assertFalse(JSONObject(defaults[1].payload).has("handshakeVia"))
+        assertEquals("grok.com",JSONObject(defaults[1].payload).getString("masqueSni"))
         for (profile in defaults.take(2)) {
             val options = JSONObject(profile.payload)
             assertEquals("masque", options.getString("mode"))
-            assertEquals("both", options.getString("ipFamily"))
+            assertEquals("v4", options.getString("ipFamily"))
             assertFalse(options.has("endpoint"))
             assertFalse(options.has("outerEndpoint"))
         }
         assertEquals("off", JSONObject(defaults[1].payload).getString("psiphon"))
         assertEquals("off",JSONObject(defaults.last().payload).getString("psiphon"))
         assertTrue(defaults.all { it.name != "test" })
-        assertEquals("WireGuard | Irancell", defaults.last().name)
+        assertEquals("WireGuard · ایرانسل", defaults.last().name)
         assertEquals("wireguard", JSONObject(defaults.last().payload).getString("mode"))
         assertEquals(3,defaults.map { it.id }.toSet().size)
     }
